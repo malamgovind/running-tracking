@@ -31,9 +31,7 @@ import {
   ZeroDriftGpsEngine,
   formatDistance,
   formatDuration,
-  formatEst5Km,
   formatPace,
-  formatPaceFromSpeedKmh,
   type GpsDiagnostics,
 } from "@/lib/gpsEngine";
 import {
@@ -752,24 +750,36 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-1.5">
             <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
               <div className="text-[9px] uppercase text-slate-400 truncate">
-                Current Pace
+                Current Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums mt-0.5">
-                {formatPaceFromSpeedKmh(diagnostics.currentSpeedKmh)}
+                {((diagnostics.currentSpeedKmh / 3.6) * 60).toFixed(1)}
                 <span className="text-[10px] font-normal text-emerald-200/80 ml-1">
-                  /km
+                  m/min
                 </span>
               </div>
             </div>
 
             <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
               <div className="text-[9px] uppercase text-slate-400 truncate">
-                Best Pace
+                Max Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-sky-400 tabular-nums mt-0.5">
-                {formatPaceFromSpeedKmh(diagnostics.maxSpeedKmh)}
+                {((diagnostics.maxSpeedKmh / 3.6) * 60).toFixed(1)}
                 <span className="text-[10px] font-normal text-sky-200/80 ml-1">
-                  /km
+                  m/min
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
+              <div className="text-[9px] uppercase text-slate-400 truncate">
+                Avg Speed
+              </div>
+              <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
+                {((diagnostics.avgSpeedKmh / 3.6) * 60).toFixed(1)}
+                <span className="text-[10px] font-normal text-violet-200/80 ml-1">
+                  m/min
                 </span>
               </div>
             </div>
@@ -778,22 +788,10 @@ export default function DashboardPage() {
               <div className="text-[9px] uppercase text-slate-400 truncate">
                 Avg Pace
               </div>
-              <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
-                {formatPace(diagnostics.totalDistanceMeters, elapsedSeconds)}
-                <span className="text-[10px] font-normal text-violet-200/80 ml-1">
-                  /km
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
-              <div className="text-[9px] uppercase text-slate-400 truncate">
-                Est. 5 km
-              </div>
               <div className="text-sm sm:text-base font-bold text-amber-400 tabular-nums mt-0.5">
-                {formatEst5Km(diagnostics.avgSpeedKmh)}
+                {formatPace(diagnostics.totalDistanceMeters, elapsedSeconds)}
                 <span className="text-[10px] font-normal text-amber-200/80 ml-1">
-                  min
+                  min/km
                 </span>
               </div>
             </div>
