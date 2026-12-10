@@ -31,6 +31,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
+  minimumScale: 1,
   userScalable: false,
   viewportFit: "cover",
   themeColor: "#060B19",
@@ -48,7 +49,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
       <body className="h-dvh w-full overflow-hidden bg-[#03050a] text-white flex items-center justify-center">
-        <div className="w-full max-w-[430px] h-dvh max-h-dvh overflow-hidden relative bg-[#070b14] flex flex-col sm:border-x sm:border-white/10 sm:shadow-2xl">
+        <div className="w-full max-w-[430px] mx-auto h-dvh max-h-dvh overflow-hidden relative bg-[#070b14] flex flex-col flex-1 min-w-0 sm:border-x sm:border-white/10 sm:shadow-2xl">
           {children}
         </div>
         <script
