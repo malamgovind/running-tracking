@@ -92,10 +92,59 @@ export default function RunMap({
   const [followUser, setFollowUser] = useState(true);
   const followUserRef = useRef(true);
   const hasCenteredRef = useRef(false);
+  const latestLocationRef = useRef<{ lat: number; lng: number } | null>(
+    currentLocation
+  );
+
+  useEffect(() => {
+    latestLocationRef.current = currentLocation;
+  }, [currentLocation]);
 
   const setFollow = (value: boolean) => {
     followUserRef.current = value;
     setFollowUser(value);
+  };
+
+  const syncUserMarkerOnMap = (
+    map: mapboxgl.Map,
+    mb: typeof mapboxgl,
+    loc: { lat: number; lng: number } | null
+  ) => {
+    if (!loc) return;
+
+    if (!liveMarkerRef.current) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "relative flex items-center justify-center w-6 h-6";
+
+      const pulse = document.createElement("span");
+      pulse.className =
+        "absolute inline-flex h-full w-full rounded-full bg-[#00E5FF] opacity-60 animate-ping";
+
+      const dot = document.createElement("span");
+      dot.className =
+        "relative inline-flex rounded-full h-3.5 w-3.5 bg-[#00E5FF] border-2 border-white shadow-[0_0_12px_#00E5FF]";
+
+      wrapper.appendChild(pulse);
+      wrapper.appendChild(dot);
+
+      liveMarkerRef.current = new mb.Marker({ element: wrapper })
+        .setLngLat([loc.lng, loc.lat])
+        .addTo(map);
+    } else {
+      liveMarkerRef.current.setLngLat([loc.lng, loc.lat]);
+    }
+
+    if (!fitBoundsToRoute) {
+      if (!hasCenteredRef.current) {
+        map.jumpTo({ center: [loc.lng, loc.lat], zoom: 17 });
+        hasCenteredRef.current = true;
+      } else if (followUserRef.current) {
+        map.easeTo({
+          center: [loc.lng, loc.lat],
+          duration: 500,
+        });
+      }
+    }
   };
 
   // Initialize Mapbox GL JS on client only
@@ -168,6 +217,7 @@ export default function RunMap({
         if (!isMounted) return;
         map.resize();
         setMapReady(true);
+        syncUserMarkerOnMap(map, mb, latestLocationRef.current);
       });
 
       if (typeof ResizeObserver !== "undefined" && containerRef.current) {
@@ -309,39 +359,8 @@ export default function RunMap({
     const mb = mapboxModuleRef.current;
     if (!map || !mb || !mapReady || !currentLocation) return;
 
-    if (!liveMarkerRef.current) {
-      const wrapper = document.createElement("div");
-      wrapper.className = "relative flex items-center justify-center w-6 h-6";
-
-      const pulse = document.createElement("span");
-      pulse.className =
-        "absolute inline-flex h-full w-full rounded-full bg-[#00E5FF] opacity-60 animate-ping";
-
-      const dot = document.createElement("span");
-      dot.className =
-        "relative inline-flex rounded-full h-3.5 w-3.5 bg-[#00E5FF] border-2 border-white shadow-[0_0_12px_#00E5FF]";
-
-      wrapper.appendChild(pulse);
-      wrapper.appendChild(dot);
-
-      liveMarkerRef.current = new mb.Marker({ element: wrapper })
-        .setLngLat([currentLocation.lng, currentLocation.lat])
-        .addTo(map);
-    } else {
-      liveMarkerRef.current.setLngLat([currentLocation.lng, currentLocation.lat]);
-    }
-
-    if (!fitBoundsToRoute) {
-      if (!hasCenteredRef.current) {
-        map.jumpTo({ center: [currentLocation.lng, currentLocation.lat], zoom: 17 });
-        hasCenteredRef.current = true;
-      } else if (followUserRef.current) {
-        map.easeTo({
-          center: [currentLocation.lng, currentLocation.lat],
-          duration: 500,
-        });
-      }
-    }
+    syncUserMarkerOnMap(map, mb, currentLocation);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentLocation, mapReady, fitBoundsToRoute]);
 
   const handleRecenter = () => {

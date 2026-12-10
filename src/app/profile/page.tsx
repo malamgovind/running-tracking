@@ -242,7 +242,7 @@ export default function ProfilePage() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    window.location.replace("/login");
+    window.location.assign("/login");
   };
 
   // Group runs by Date label

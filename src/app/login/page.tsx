@@ -53,7 +53,7 @@ export default function LoginPage() {
         if (signUpError) {
           setError(signUpError.message);
         } else if (data.session) {
-          window.location.replace("/");
+          window.location.assign("/");
         } else {
           setMessage("Account created! Check your email/phone to confirm, or sign in.");
         }
@@ -68,7 +68,7 @@ export default function LoginPage() {
         if (signInError) {
           setError(signInError.message);
         } else {
-          window.location.replace("/");
+          window.location.assign("/");
         }
       }
     } catch {

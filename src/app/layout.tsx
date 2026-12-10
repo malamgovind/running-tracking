@@ -44,12 +44,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased bg-[#03050a] overflow-x-hidden`}
     >
       <head>
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"
+        />
         <link rel="preconnect" href="https://images.unsplash.com" />
         <link rel="preconnect" href="https://server.arcgisonline.com" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
       <body className="w-full h-[100dvh] overflow-hidden bg-[#03050a] text-white flex justify-center items-center">
-        <div className="w-full max-w-[430px] h-[100dvh] max-h-[100dvh] mx-auto overflow-hidden relative flex flex-col bg-[#070b14] sm:border-x sm:border-white/10 sm:shadow-2xl">
+        <div className="phone-app-shell mx-auto overflow-hidden relative flex flex-col bg-[#070b14]">
           {children}
         </div>
         <script

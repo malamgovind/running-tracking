@@ -28,15 +28,33 @@ body {
 html,
 body {
   width: 100%;
-  max-width: 100%;
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
   margin: 0;
   padding: 0;
-  background-color: #070b14;
+  background: #03050a;
   -webkit-tap-highlight-color: transparent;
+}
+
+.phone-app-shell {
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+
+@media (pointer: fine) and (min-width: 768px) {
+  .phone-app-shell {
+    width: 412px;
+    max-width: 412px;
+    height: min(860px, 95dvh);
+    max-height: min(860px, 95dvh);
+    border-radius: 28px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 25px 60px rgba(0, 0, 0, 0.85);
+  }
 }
 
 .mapboxgl-ctrl-logo,
