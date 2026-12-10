@@ -498,7 +498,7 @@ export default function DashboardPage() {
         : "bg-rose-500/20 text-rose-300 border-rose-400/40";
 
   return (
-    <div className="relative h-full w-full overflow-hidden flex flex-col text-white select-none">
+    <div className="relative w-full h-full flex-1 min-h-0 overflow-hidden flex flex-col text-white select-none">
       {/* Night-Theme Running Wallpaper Background */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -507,11 +507,11 @@ export default function DashboardPage() {
         aria-hidden="true"
         loading="eager"
         decoding="async"
-        className="pointer-events-none fixed inset-0 z-0 w-full h-full object-cover"
+        className="pointer-events-none absolute inset-0 z-0 w-full h-full object-cover"
       />
-      <div className="pointer-events-none fixed inset-0 z-0 bg-black/65" />
+      <div className="pointer-events-none absolute inset-0 z-0 bg-black/65" />
 
-      <main className="relative z-10 flex-1 min-h-0 w-full max-w-3xl mx-auto flex flex-col justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] gap-2">
+      <main className="relative z-10 w-full h-full flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[calc(0.5rem+env(safe-area-inset-bottom))] gap-2">
         {/* 1) Compact Dark Black Glass Navbar */}
         <header className="shrink-0">
           <div className="flex items-center justify-between gap-2 rounded-2xl bg-black/85 backdrop-blur-xl border border-white/15 shadow-lg px-3 py-1.5">
@@ -594,7 +594,7 @@ export default function DashboardPage() {
 
         {/* 2) Flexible HD Satellite Map Box */}
         <div
-          className="relative flex-1 min-h-[125px] w-full rounded-3xl overflow-hidden border border-white/20 shadow-2xl bg-slate-900"
+          className="relative flex-1 min-h-0 w-full rounded-2xl overflow-hidden border border-white/20 shadow-2xl bg-slate-900"
           style={{ transform: "translateZ(0)" }}
         >
           {showMap ? (
@@ -677,7 +677,7 @@ export default function DashboardPage() {
         </div>
 
         {/* 4) Compact Telemetry Details Card */}
-        <section className="shrink-0 rounded-2xl bg-black/75 backdrop-blur-2xl border border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.75)] p-4 space-y-3">
+        <section className="shrink-0 rounded-2xl bg-black/75 backdrop-blur-2xl border border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.75)] p-2.5 space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-white/75 px-0.5">
             <span>{todayFormatted}</span>
             <span
@@ -699,28 +699,28 @@ export default function DashboardPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-xl bg-black/55 border border-white/10 py-3.5 px-3 flex flex-col items-center justify-center text-center">
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2.5 flex flex-col items-center justify-center text-center">
               <div className="text-[10px] uppercase tracking-wider text-slate-400">
                 Duration
               </div>
-              <div className="text-3xl sm:text-4xl font-black tracking-tight text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.4)] tabular-nums mt-0.5">
+              <div className="text-2xl sm:text-3xl font-black tracking-tight text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.4)] tabular-nums mt-0.5">
                 {formatDuration(elapsedSeconds)}
               </div>
             </div>
 
-            <div className="rounded-xl bg-black/55 border border-white/10 py-3.5 px-3 flex flex-col items-center justify-center text-center">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2.5 flex flex-col items-center justify-center text-center">
               <div className="text-[10px] uppercase tracking-wider text-slate-400">
                 Distance
               </div>
-              <div className="text-3xl sm:text-4xl font-black tracking-tight text-red-500 drop-shadow-[0_0_12px_rgba(239,68,68,0.4)] tabular-nums mt-0.5">
+              <div className="text-2xl sm:text-3xl font-black tracking-tight text-red-500 drop-shadow-[0_0_12px_rgba(239,68,68,0.4)] tabular-nums mt-0.5">
                 {formatDistance(diagnostics.totalDistanceMeters)}
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
               <div className="text-[9px] uppercase text-slate-400 truncate">
                 Current Speed
               </div>

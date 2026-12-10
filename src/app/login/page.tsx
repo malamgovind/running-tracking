@@ -79,7 +79,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative h-full w-full flex items-center justify-center bg-[#060B19] text-white overflow-hidden px-4 py-6">
+    <div className="w-full h-full flex-1 overflow-hidden relative flex flex-col items-center justify-center bg-[#060B19] text-white p-4">
       {/* Night-Theme Running Wallpaper Background */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -88,9 +88,9 @@ export default function LoginPage() {
         aria-hidden="true"
         loading="eager"
         decoding="async"
-        className="pointer-events-none fixed inset-0 z-0 w-full h-full object-cover"
+        className="pointer-events-none absolute inset-0 z-0 w-full h-full object-cover"
       />
-      <div className="pointer-events-none fixed inset-0 z-0 bg-[#060B19]/78 backdrop-blur-[2px]" />
+      <div className="pointer-events-none absolute inset-0 z-0 bg-[#060B19]/78 backdrop-blur-[2px]" />
 
       {/* Ambient satellite-inspired radial glow */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(0,229,255,0.18),_transparent_55%),radial-gradient(circle_at_bottom_right,_rgba(16,185,129,0.12),_transparent_50%)]" />
