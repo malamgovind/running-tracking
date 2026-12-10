@@ -77,6 +77,19 @@ export default function DashboardPage() {
       })
     );
 
+    try {
+      const cachedGps = sessionStorage.getItem("rt_last_gps");
+      if (cachedGps) {
+        const parsed = JSON.parse(cachedGps) as { lat: number; lng: number };
+        if (Number.isFinite(parsed.lat) && Number.isFinite(parsed.lng)) {
+          setCurrentLocation({ lat: parsed.lat, lng: parsed.lng });
+          setLocationStatus("active");
+        }
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+
     const activate = () => setShowMap(true);
     const timer = setTimeout(activate, 2500);
 
@@ -206,21 +219,44 @@ export default function DashboardPage() {
       navigator.geolocation.clearWatch(watchIdRef.current);
     }
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (position) => {
-        setLocationStatus("active");
-        const result = gpsEngineRef.current.processPosition(position);
-        setCurrentLocation({
-          lat: result.rawLocation.lat,
-          lng: result.rawLocation.lng,
-        });
+    const handlePosition = (position: GeolocationPosition) => {
+      setLocationStatus("active");
+      const result = gpsEngineRef.current.processPosition(position);
+      const loc = {
+        lat: result.rawLocation.lat,
+        lng: result.rawLocation.lng,
+      };
+      setCurrentLocation(loc);
+      try {
+        sessionStorage.setItem(
+          "rt_last_gps",
+          JSON.stringify({ ...loc, accuracy: result.rawLocation.accuracy })
+        );
+      } catch {
+        // Ignore sessionStorage errors
+      }
 
-        if (result.accepted && result.point) {
-          setRoutePoints(gpsEngineRef.current.getPoints());
-        }
+      if (result.accepted && result.point) {
+        setRoutePoints(gpsEngineRef.current.getPoints());
+      }
 
-        setDiagnostics(gpsEngineRef.current.getDiagnostics(elapsedRef.current));
+      setDiagnostics(gpsEngineRef.current.getDiagnostics(elapsedRef.current));
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      handlePosition,
+      () => {
+        // Ignore initial getCurrentPosition error; watchPosition handles status
       },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 10000,
+      }
+    );
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      handlePosition,
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
           setLocationStatus("denied");

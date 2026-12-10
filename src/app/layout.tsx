@@ -30,7 +30,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 5,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
   themeColor: "#060B19",
 };
@@ -39,15 +40,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased bg-black overflow-x-hidden`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased bg-[#03050a] overflow-x-hidden`}
     >
       <head>
         <link rel="preconnect" href="https://images.unsplash.com" />
         <link rel="preconnect" href="https://server.arcgisonline.com" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
-      <body className="min-h-full flex flex-col bg-black text-white overflow-x-hidden">
-        {children}
+      <body className="min-h-full flex flex-col items-center justify-center bg-[#03050a] text-white overflow-x-hidden">
+        <div className="w-full max-w-[430px] mx-auto h-dvh overflow-hidden relative bg-[#070b14] sm:border-x sm:border-white/10 sm:shadow-2xl">
+          {children}
+        </div>
         <script
           dangerouslySetInnerHTML={{
             __html: `if('serviceWorker'in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{});});}`,
