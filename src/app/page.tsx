@@ -1,69 +1,763 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import dynamic from "next/dynamic";
+import {
+  Play,
+  Pause,
+  Square,
+  ShieldAlert,
+  RefreshCw,
+  User as UserIcon,
+  Lock,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+
+const RunMap = dynamic(() => import("@/components/RunMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-full bg-slate-900/80 animate-pulse flex items-center justify-center text-xs text-white/50">
+      Loading HD Satellite Map...
+    </div>
+  ),
+});
+
+const RoutePreviewModal = dynamic(
+  () => import("@/components/RoutePreviewModal"),
+  { ssr: false }
+);
+import {
+  ZeroDriftGpsEngine,
+  formatDistance,
+  formatDuration,
+  formatPace,
+  type GpsDiagnostics,
+} from "@/lib/gpsEngine";
+import {
+  sanitizeAvatarUrl,
+  sanitizeName,
+  sanitizeRoutePoints,
+} from "@/lib/sanitize";
+import type { Profile, RoutePoint, RunRecord } from "@/types/run";
+
+type RunState = "idle" | "countdown" | "running" | "paused";
+type LocationStatus = "checking" | "active" | "denied" | "unavailable";
+
+export default function DashboardPage() {
+  const supabase = createClient();
+
+  const [locationStatus, setLocationStatus] =
+    useState<LocationStatus>("checking");
+  const [currentLocation, setCurrentLocation] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
+
+  const [runState, setRunState] = useState<RunState>("idle");
+  const [stopConfirmPending, setStopConfirmPending] = useState(false);
+  const [countdownValue, setCountdownValue] = useState<number | "GO!">(5);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [previewRun, setPreviewRun] = useState<RunRecord | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [userInitials, setUserInitials] = useState("GR");
+  const [todayFormatted, setTodayFormatted] = useState("");
+  const [showMap, setShowMap] = useState(false);
+
+  useEffect(() => {
+    setTodayFormatted(
+      new Date().toLocaleDateString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      })
+    );
+
+    const activate = () => setShowMap(true);
+    const timer = setTimeout(activate, 2500);
+
+    window.addEventListener("pointerdown", activate, { once: true, passive: true });
+    window.addEventListener("touchstart", activate, { once: true, passive: true });
+    window.addEventListener("keydown", activate, { once: true });
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointerdown", activate);
+      window.removeEventListener("touchstart", activate);
+      window.removeEventListener("keydown", activate);
+    };
+  }, []);
+
+  const [diagnostics, setDiagnostics] = useState<GpsDiagnostics>({
+    accuracyMeters: null,
+    signalStatus: "SEARCHING",
+    acceptedPoints: 0,
+    rejectedDriftPoints: 0,
+    rejectedAccuracyPoints: 0,
+    rejectedSpikePoints: 0,
+    currentSpeedKmh: 0,
+    maxSpeedKmh: 0,
+    avgSpeedKmh: 0,
+    totalDistanceMeters: 0,
+  });
+
+  const gpsEngineRef = useRef<ZeroDriftGpsEngine>(new ZeroDriftGpsEngine());
+  const watchIdRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const elapsedRef = useRef(0);
+  const stopConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Fetch user profile for top-right avatar/initials & sync on focus
+  const loadProfile = useCallback(async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const metaName =
+      (user.user_metadata?.full_name as string | undefined) || "";
+    const rawMetaAvatar =
+      (user.user_metadata?.avatar_url as string | undefined) ||
+      (user.user_metadata?.picture as string | undefined) ||
+      null;
+
+    if (
+      typeof user.user_metadata?.avatar_url === "string" &&
+      user.user_metadata.avatar_url.startsWith("data:") &&
+      user.user_metadata.avatar_url.length > 500
+    ) {
+      supabase.auth.updateUser({ data: { avatar_url: null } }).catch(() => {});
+    }
+
+    const metaAvatar =
+      rawMetaAvatar && rawMetaAvatar.length <= 500 ? rawMetaAvatar : null;
+
+    const emailInitial = user.email ? user.email.slice(0, 2).toUpperCase() : "GR";
+
+    let cachedName = "";
+    let cachedAvatar: string | null = null;
+    try {
+      const raw = localStorage.getItem(`ground_runner_profile_${user.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          full_name?: string | null;
+          avatar_url?: string | null;
+        };
+        cachedName = parsed.full_name || "";
+        cachedAvatar = parsed.avatar_url || null;
+      }
+    } catch {
+      // Ignore localStorage errors
+    }
+
+    const resolvedName = sanitizeName(cachedName || metaName);
+    const resolvedAvatar = sanitizeAvatarUrl(cachedAvatar || metaAvatar);
+
+    setProfile({
+      id: user.id,
+      full_name: resolvedName || null,
+      avatar_url: resolvedAvatar,
+    });
+
+    if (resolvedName) {
+      const parts = resolvedName.trim().split(/\s+/);
+      const initials = parts
+        .slice(0, 2)
+        .map((p: string) => p[0]?.toUpperCase() || "")
+        .join("");
+      setUserInitials(initials || emailInitial);
+    } else {
+      setUserInitials(emailInitial);
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    loadProfile();
+
+    const handleFocus = () => {
+      loadProfile();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        loadProfile();
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [loadProfile]);
+
+  // Start watching GPS position
+  const startGpsWatch = useCallback(() => {
+    if (typeof window === "undefined" || !("geolocation" in navigator)) {
+      setLocationStatus("unavailable");
+      return;
+    }
+
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        setLocationStatus("active");
+        const result = gpsEngineRef.current.processPosition(position);
+        setCurrentLocation({
+          lat: result.rawLocation.lat,
+          lng: result.rawLocation.lng,
+        });
+
+        if (result.accepted && result.point) {
+          setRoutePoints(gpsEngineRef.current.getPoints());
+        }
+
+        setDiagnostics(gpsEngineRef.current.getDiagnostics(elapsedRef.current));
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setLocationStatus("denied");
+        } else {
+          setLocationStatus("unavailable");
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 10000,
+      }
+    );
+  }, []);
+
+  // Smart Location Permission Check
+  const checkLocationPermission = useCallback(async () => {
+    if (typeof window === "undefined" || !("geolocation" in navigator)) {
+      setLocationStatus("unavailable");
+      return;
+    }
+
+    try {
+      if ("permissions" in navigator) {
+        const status = await navigator.permissions.query({
+          name: "geolocation",
+        });
+        if (status.state === "denied") {
+          setLocationStatus("denied");
+          return;
+        }
+      }
+    } catch {
+      // Some browsers (e.g. Safari) may not support permissions.query for geolocation
+    }
+
+    startGpsWatch();
+  }, [startGpsWatch]);
+
+  useEffect(() => {
+    checkLocationPermission();
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, [checkLocationPermission]);
+
+  // Screen Wake Lock helpers
+  const requestWakeLock = async () => {
+    try {
+      if ("wakeLock" in navigator) {
+        wakeLockRef.current = await navigator.wakeLock.request("screen");
+        setWakeLockActive(true);
+        wakeLockRef.current.addEventListener("release", () => {
+          setWakeLockActive(false);
+        });
+      }
+    } catch {
+      setWakeLockActive(false);
+    }
+  };
+
+  const releaseWakeLock = async () => {
+    try {
+      if (wakeLockRef.current) {
+        await wakeLockRef.current.release();
+        wakeLockRef.current = null;
+      }
+    } finally {
+      setWakeLockActive(false);
+    }
+  };
+
+  // Live Timer
+  useEffect(() => {
+    if (runState !== "running") return;
+    const interval = setInterval(() => {
+      elapsedRef.current += 1;
+      setElapsedSeconds(elapsedRef.current);
+      setDiagnostics(gpsEngineRef.current.getDiagnostics(elapsedRef.current));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [runState]);
+
+  // 5-Second Countdown Start
+  const handleStartRun = async () => {
+    setShowMap(true);
+    setSaveError(null);
+    gpsEngineRef.current.reset();
+    elapsedRef.current = 0;
+    setElapsedSeconds(0);
+    setRoutePoints([]);
+    setRunState("countdown");
+    setCountdownValue(5);
+    await requestWakeLock();
+
+    let count = 5;
+    const timer = setInterval(() => {
+      count -= 1;
+      if (count > 0) {
+        setCountdownValue(count);
+      } else if (count === 0) {
+        setCountdownValue("GO!");
+      } else {
+        clearInterval(timer);
+        gpsEngineRef.current.setRecording(true);
+        setRunState("running");
+      }
+    }, 1000);
+  };
+
+  const handlePauseResume = () => {
+    if (runState === "running") {
+      if (!stopConfirmPending) {
+        setStopConfirmPending(true);
+        if (stopConfirmTimerRef.current) {
+          clearTimeout(stopConfirmTimerRef.current);
+        }
+        stopConfirmTimerRef.current = setTimeout(() => {
+          setStopConfirmPending(false);
+        }, 3000);
+        return;
+      }
+
+      if (stopConfirmTimerRef.current) {
+        clearTimeout(stopConfirmTimerRef.current);
+        stopConfirmTimerRef.current = null;
+      }
+      setStopConfirmPending(false);
+      gpsEngineRef.current.setRecording(false);
+      setRunState("paused");
+    } else if (runState === "paused") {
+      setStopConfirmPending(false);
+      gpsEngineRef.current.setRecording(true);
+      setRunState("running");
+    }
+  };
+
+  const handleStopAndSave = async () => {
+    gpsEngineRef.current.setRecording(false);
+    await releaseWakeLock();
+
+    const finalPoints = gpsEngineRef.current.getPoints();
+    const finalDiag = gpsEngineRef.current.getDiagnostics(elapsedRef.current);
+    const gpsStats = gpsEngineRef.current.getGpsStats();
+    const duration = elapsedRef.current;
+    const avgPace = formatPace(finalDiag.totalDistanceMeters, duration);
+
+    setSaving(true);
+    setSaveError(null);
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setSaveError("You must be signed in to save runs.");
+        setRunState("idle");
+        setSaving(false);
+        return;
+      }
+
+      const now = new Date();
+      const title = `Ground Run • ${now.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`;
+
+      const safePoints = sanitizeRoutePoints(finalPoints);
+      const safeDistance = Math.max(0, Math.min(finalDiag.totalDistanceMeters, 500000));
+      const safeDuration = Math.max(0, Math.min(Math.floor(duration), 86400 * 7));
+      const safeMaxSpeed = Math.max(0, Math.min(finalDiag.maxSpeedKmh, 50));
+
+      const localRun: RunRecord = {
+        id: `local-${Date.now()}`,
+        user_id: user.id,
+        title,
+        distance_meters: Number(safeDistance.toFixed(2)),
+        duration_seconds: safeDuration,
+        avg_pace: avgPace,
+        max_speed_kmh: Number(safeMaxSpeed.toFixed(2)),
+        route_coordinates: safePoints,
+        gps_stats: gpsStats,
+        created_at: now.toISOString(),
+      };
+
+      let savedRun: RunRecord | null = null;
+      try {
+        const { data: inserted, error } = await supabase
+          .from("runs")
+          .insert({
+            user_id: user.id,
+            title,
+            distance_meters: localRun.distance_meters,
+            duration_seconds: duration,
+            avg_pace: avgPace,
+            max_speed_kmh: localRun.max_speed_kmh,
+            route_coordinates: finalPoints,
+            gps_stats: gpsStats,
+          })
+          .select()
+          .single();
+
+        if (!error && inserted) {
+          savedRun = inserted as RunRecord;
+        }
+      } catch {
+        // Fallback to localStorage below
+      }
+
+      if (!savedRun) {
+        savedRun = localRun;
+        try {
+          const key = `ground_runner_runs_${user.id}`;
+          const existingRaw = localStorage.getItem(key);
+          const existing = existingRaw ? (JSON.parse(existingRaw) as RunRecord[]) : [];
+          localStorage.setItem(key, JSON.stringify([localRun, ...existing]));
+        } catch {
+          // Ignore localStorage quota errors
+        }
+      }
+
+      setPreviewRun(savedRun);
+    } catch {
+      setSaveError("Failed to save run. Please check your connection.");
+    } finally {
+      setSaving(false);
+      setRunState("idle");
+    }
+  };
+
+  const signalBadgeColor =
+    diagnostics.signalStatus === "LOCKED"
+      ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/40"
+      : diagnostics.signalStatus === "FAIR"
+        ? "bg-amber-500/20 text-amber-300 border-amber-400/40"
+        : "bg-rose-500/20 text-rose-300 border-rose-400/40";
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="relative h-dvh w-full overflow-hidden flex flex-col text-white select-none">
+      {/* Night-Theme Running Wallpaper Background */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="https://images.unsplash.com/photo-1552674605-db6ffd4facb5?auto=format&fit=crop&w=1280&q=70"
+        alt=""
+        aria-hidden="true"
+        loading="eager"
+        decoding="async"
+        className="pointer-events-none fixed inset-0 z-0 w-full h-full object-cover"
+      />
+      <div className="pointer-events-none fixed inset-0 z-0 bg-black/65" />
+
+      <main className="relative z-10 flex-1 min-h-0 w-full max-w-3xl mx-auto flex flex-col justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] gap-2">
+        {/* 1) Compact Dark Black Glass Navbar */}
+        <header className="shrink-0">
+          <div className="flex items-center justify-between gap-2 rounded-2xl bg-black/85 backdrop-blur-xl border border-white/15 shadow-lg px-3 py-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-9 h-9 rounded-full overflow-hidden border border-cyan-400/60 shadow-[0_0_14px_rgba(34,211,238,0.45)] bg-black shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/mg-logo-sm.webp"
+                  alt="MG Logo"
+                  width={36}
+                  height={36}
+                  className="w-full h-full object-cover scale-110"
+                />
+              </div>
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.35)] truncate">
+                Running Tracking
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {runState === "running" && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-semibold text-rose-300"
+                  title="Live recording active"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  REC
+                </span>
+              )}
+
+              {/* Profile Pill Button */}
+              <Link
+                href="/profile"
+                className="flex items-center gap-2 pl-2.5 pr-1 py-0.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 transition"
+                aria-label="Profile & Run History"
+              >
+                <span className="text-xs sm:text-sm font-semibold text-amber-300 max-w-[100px] sm:max-w-[150px] truncate">
+                  {profile?.full_name || "Runner"}
+                </span>
+                <span className="w-7 h-7 rounded-full bg-white/10 border border-white/20 flex items-center justify-center overflow-hidden shrink-0">
+                  {profile?.avatar_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={profile.avatar_url}
+                      alt="Profile"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : userInitials ? (
+                    <span className="text-[10px] font-bold text-[#00E5FF]">
+                      {userInitials}
+                    </span>
+                  ) : (
+                    <UserIcon className="w-3.5 h-3.5 text-slate-300" />
+                  )}
+                </span>
+              </Link>
+            </div>
+          </div>
+        </header>
+
+        {/* Smart Location Permission Banner (hidden when active) */}
+        {(locationStatus === "denied" || locationStatus === "unavailable") && (
+          <div className="shrink-0 rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-rose-500/40 shadow-xl px-3 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+              <p className="text-[11px] text-slate-200 truncate">
+                Enable high-accuracy GPS to track runs.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={checkLocationPermission}
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00E5FF] text-slate-950 font-semibold text-[11px] hover:bg-[#33ECFF] transition"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* 2) Flexible HD Satellite Map Box */}
+        <div
+          className="relative flex-1 min-h-[125px] w-full rounded-3xl overflow-hidden border border-white/20 shadow-2xl bg-slate-900"
+          style={{ transform: "translateZ(0)" }}
+        >
+          {showMap ? (
+            <RunMap
+              routePoints={routePoints}
+              currentLocation={currentLocation}
+              showStopPin={false}
+              fitBoundsToRoute={false}
+              className="w-full h-full"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+          ) : (
+            <div
+              onClick={() => setShowMap(true)}
+              className="relative w-full h-full bg-[#060B19] flex items-center justify-center cursor-pointer"
+            >
+              <div className="px-4 py-2 rounded-full bg-white/10 border border-white/15 text-xs font-medium text-white/75">
+                Tap to activate map
+              </div>
+              <div className="absolute bottom-3 left-3 z-10 min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-950/75 border border-white/20 text-white/90 text-xs font-medium shadow-lg select-none pointer-events-none">
+                <span>HD Satellite</span>
+              </div>
+            </div>
+          )}
         </div>
+
+        {/* 3) Compact Primary Run Action Bar */}
+        <div className="shrink-0 space-y-1.5">
+          {saveError && (
+            <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-1.5">
+              {saveError}
+            </p>
+          )}
+
+          <div className="w-full">
+            {runState === "idle" ? (
+              <button
+                type="button"
+                onClick={handleStartRun}
+                className="w-[72%] max-w-[250px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-5 text-sm sm:text-base shadow-[0_0_24px_rgba(16,185,129,0.45)] active:scale-[0.99] transition"
+              >
+                <Play className="w-4 h-4 fill-slate-950" />
+                START RUN
+              </button>
+            ) : runState === "running" || runState === "countdown" ? (
+              <button
+                type="button"
+                onClick={handlePauseResume}
+                disabled={saving || runState === "countdown"}
+                className="w-[72%] max-w-[250px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-blue-950/90 border border-amber-400/50 text-amber-300 font-bold py-3 px-4 text-xs sm:text-sm hover:bg-blue-900/90 active:scale-[0.99] transition disabled:opacity-50"
+              >
+                <Pause className="w-4 h-4 fill-amber-300 shrink-0" />
+                <span className="truncate">
+                  {stopConfirmPending ? "TAP AGAIN TO STOP" : "STOP"}
+                </span>
+              </button>
+            ) : (
+              <div className="w-[88%] max-w-[340px] mx-auto grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handlePauseResume}
+                  disabled={saving}
+                  className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-[0.99] transition disabled:opacity-50"
+                >
+                  <Play className="w-4 h-4 fill-slate-950" />
+                  RESUME
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleStopAndSave}
+                  disabled={saving}
+                  className="flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-[0.99] transition disabled:opacity-50"
+                >
+                  <Square className="w-4 h-4 fill-white" />
+                  {saving ? "SAVING..." : "FINISH"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 4) Compact Telemetry Details Card */}
+        <section className="shrink-0 rounded-2xl bg-black/75 backdrop-blur-2xl border border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.75)] p-4 space-y-3">
+          <div className="flex items-center justify-between text-[11px] text-white/75 px-0.5">
+            <span>{todayFormatted}</span>
+            <span
+              className={`uppercase tracking-wider font-semibold ${
+                runState === "running"
+                  ? "text-red-400"
+                  : runState === "paused"
+                    ? "text-amber-400"
+                    : "text-emerald-400"
+              }`}
+            >
+              {runState === "idle"
+                ? "READY TO RUN"
+                : runState === "running"
+                  ? "TRACKING LIVE"
+                  : runState === "paused"
+                    ? "PAUSED"
+                    : "STARTING..."}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-3.5 px-3 flex flex-col items-center justify-center text-center">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                Duration
+              </div>
+              <div className="text-3xl sm:text-4xl font-black tracking-tight text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.4)] tabular-nums mt-0.5">
+                {formatDuration(elapsedSeconds)}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/55 border border-white/10 py-3.5 px-3 flex flex-col items-center justify-center text-center">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                Distance
+              </div>
+              <div className="text-3xl sm:text-4xl font-black tracking-tight text-red-500 drop-shadow-[0_0_12px_rgba(239,68,68,0.4)] tabular-nums mt-0.5">
+                {formatDistance(diagnostics.totalDistanceMeters)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+              <div className="text-[9px] uppercase text-slate-400 truncate">
+                Current Speed
+              </div>
+              <div className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums mt-0.5">
+                {diagnostics.currentSpeedKmh.toFixed(1)}
+                <span className="text-[10px] font-normal text-emerald-200/80 ml-1">
+                  km/h
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+              <div className="text-[9px] uppercase text-slate-400 truncate">
+                Max Speed
+              </div>
+              <div className="text-sm sm:text-base font-bold text-sky-400 tabular-nums mt-0.5">
+                {diagnostics.maxSpeedKmh.toFixed(1)}
+                <span className="text-[10px] font-normal text-sky-200/80 ml-1">
+                  km/h
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+              <div className="text-[9px] uppercase text-slate-400 truncate">
+                Avg Speed
+              </div>
+              <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
+                {diagnostics.avgSpeedKmh.toFixed(1)}
+                <span className="text-[10px] font-normal text-violet-200/80 ml-1">
+                  km/h
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+              <div className="text-[9px] uppercase text-slate-400 truncate">
+                Avg Pace
+              </div>
+              <div className="text-sm sm:text-base font-bold text-amber-400 tabular-nums mt-0.5">
+                {formatPace(diagnostics.totalDistanceMeters, elapsedSeconds)}
+                <span className="text-[10px] font-normal text-amber-200/80 ml-1">
+                  min/km
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
+
+      {/* 5-Second Countdown Full-Screen Glass Overlay */}
+      {runState === "countdown" && (
+        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/75 backdrop-blur-2xl">
+          <p className="text-xs uppercase tracking-[0.25em] text-[#00E5FF] mb-3">
+            Locking GPS &amp; Wake Lock
+          </p>
+          <div className="text-8xl sm:text-9xl font-black tracking-tighter text-white drop-shadow-[0_0_40px_rgba(0,229,255,0.6)] animate-pulse">
+            {countdownValue}
+          </div>
+          <div className="mt-6 flex items-center gap-2 text-xs text-slate-300">
+            <Lock className="w-3.5 h-3.5 text-[#00E5FF]" />
+            <span>Screen will stay awake during your run</span>
+          </div>
+        </div>
+      )}
+
+      {/* Immediate Post-Run Route Preview Modal */}
+      {previewRun && (
+        <RoutePreviewModal
+          run={previewRun}
+          onClose={() => setPreviewRun(null)}
+        />
+      )}
     </div>
   );
 }
