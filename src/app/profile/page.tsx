@@ -430,18 +430,12 @@ export default function ProfilePage() {
 
                 <div className="space-y-2.5">
                   {dayRuns.map((run) => {
-                    const avgSpeedKmh =
-                      run.duration_seconds > 0
-                        ? (run.distance_meters / 1000) /
-                          (run.duration_seconds / 3600)
-                        : 0;
-
                     return (
                       <button
                         key={run.id}
                         type="button"
                         onClick={() => setSelectedRun(run)}
-                        className="w-full text-left rounded-2xl bg-slate-900/70 backdrop-blur-xl border border-white/15 p-4 hover:border-[#00E5FF]/50 transition flex items-center justify-between gap-3"
+                        className="w-full text-left rounded-2xl bg-slate-900/70 backdrop-blur-xl border border-white/15 p-4 hover:border-[#00E5FF]/50 transition flex items-center justify-between gap-3 touch-manipulation cursor-pointer select-none"
                       >
                         <div className="space-y-1.5 min-w-0">
                           <div className="font-semibold text-sm truncate">
@@ -452,8 +446,7 @@ export default function ProfilePage() {
                               {formatDistance(run.distance_meters)}
                             </span>
                             <span>{formatDuration(run.duration_seconds)}</span>
-                            <span>Max {run.max_speed_kmh.toFixed(1)} km/h</span>
-                            <span>Avg {avgSpeedKmh.toFixed(1)} km/h</span>
+                            <span>Avg Pace {run.avg_pace} /km</span>
                           </div>
                         </div>
                         <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />

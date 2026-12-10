@@ -31,7 +31,9 @@ import {
   ZeroDriftGpsEngine,
   formatDistance,
   formatDuration,
+  formatEst5Km,
   formatPace,
+  formatPaceFromSpeedKmh,
   type GpsDiagnostics,
 } from "@/lib/gpsEngine";
 import {
@@ -62,6 +64,7 @@ export default function DashboardPage() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [gpsWarning, setGpsWarning] = useState<string | null>(null);
   const [previewRun, setPreviewRun] = useState<RunRecord | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [userInitials, setUserInitials] = useState("GR");
@@ -342,8 +345,21 @@ export default function DashboardPage() {
     return () => clearInterval(interval);
   }, [runState]);
 
+  const isGpsReady = Boolean(
+    currentLocation &&
+      typeof currentLocation.lat === "number" &&
+      typeof currentLocation.lng === "number" &&
+      locationStatus === "active"
+  );
+
   // 5-Second Countdown Start
   const handleStartRun = async () => {
+    if (!isGpsReady) {
+      setGpsWarning("Turn on your phone's GPS Location to start running.");
+      checkLocationPermission();
+      return;
+    }
+    setGpsWarning(null);
     setShowMap(true);
     setSaveError(null);
     gpsEngineRef.current.reset();
@@ -513,7 +529,7 @@ export default function DashboardPage() {
 
       <main className="relative z-10 w-full h-full flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[calc(0.5rem+env(safe-area-inset-bottom))] gap-2">
         {/* 1) Compact Dark Black Glass Navbar */}
-        <header className="shrink-0">
+        <header className="shrink-0 relative z-30 pointer-events-auto">
           <div className="flex items-center justify-between gap-2 rounded-2xl bg-black/85 backdrop-blur-xl border border-white/15 shadow-lg px-3 py-1.5">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-9 h-9 rounded-full overflow-hidden border border-cyan-400/60 shadow-[0_0_14px_rgba(34,211,238,0.45)] bg-black shrink-0">
@@ -545,7 +561,7 @@ export default function DashboardPage() {
               {/* Profile Pill Button */}
               <Link
                 href="/profile"
-                className="flex items-center gap-2 pl-2.5 pr-1 py-0.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 transition"
+                className="min-h-[44px] flex items-center gap-2 pl-2.5 pr-1 py-0.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 transition touch-manipulation cursor-pointer select-none"
                 aria-label="Profile & Run History"
               >
                 <span className="text-xs sm:text-sm font-semibold text-amber-300 max-w-[100px] sm:max-w-[150px] truncate">
@@ -573,18 +589,20 @@ export default function DashboardPage() {
         </header>
 
         {/* Smart Location Permission Banner (hidden when active) */}
-        {(locationStatus === "denied" || locationStatus === "unavailable") && (
-          <div className="shrink-0 rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-rose-500/40 shadow-xl px-3 py-2 flex items-center justify-between gap-2">
+        {(locationStatus === "denied" ||
+          locationStatus === "unavailable" ||
+          gpsWarning) && (
+          <div className="shrink-0 relative z-30 pointer-events-auto rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-rose-500/40 shadow-xl px-3 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
               <p className="text-[11px] text-slate-200 truncate">
-                Enable high-accuracy GPS to track runs.
+                {gpsWarning || "Enable high-accuracy GPS to track runs."}
               </p>
             </div>
             <button
               type="button"
               onClick={checkLocationPermission}
-              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00E5FF] text-slate-950 font-semibold text-[11px] hover:bg-[#33ECFF] transition"
+              className="shrink-0 min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00E5FF] text-slate-950 font-semibold text-[11px] hover:bg-[#33ECFF] transition touch-manipulation cursor-pointer select-none"
             >
               <RefreshCw className="w-3 h-3" />
               Retry
@@ -621,7 +639,7 @@ export default function DashboardPage() {
         </div>
 
         {/* 3) Compact Primary Run Action Bar */}
-        <div className="shrink-0 space-y-1.5">
+        <div className="shrink-0 relative z-30 pointer-events-auto space-y-1.5">
           {saveError && (
             <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-1.5">
               {saveError}
@@ -633,17 +651,29 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={handleStartRun}
-                className="w-[72%] max-w-[250px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-5 text-sm sm:text-base shadow-[0_0_24px_rgba(16,185,129,0.45)] active:scale-[0.99] transition"
+                className={`w-[78%] max-w-[270px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl font-bold py-3 px-5 text-sm sm:text-base active:scale-[0.99] transition touch-manipulation cursor-pointer select-none ${
+                  isGpsReady
+                    ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_24px_rgba(16,185,129,0.45)]"
+                    : "bg-slate-800/90 border border-amber-400/50 text-amber-300 opacity-75"
+                }`}
               >
-                <Play className="w-4 h-4 fill-slate-950" />
-                START RUN
+                <Play
+                  className={`w-4 h-4 ${
+                    isGpsReady ? "fill-slate-950" : "fill-amber-300"
+                  }`}
+                />
+                {isGpsReady
+                  ? "START RUN"
+                  : locationStatus === "checking"
+                    ? "WAITING FOR GPS..."
+                    : "ENABLE GPS TO START"}
               </button>
             ) : runState === "running" || runState === "countdown" ? (
               <button
                 type="button"
                 onClick={handlePauseResume}
                 disabled={saving || runState === "countdown"}
-                className="w-[72%] max-w-[250px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-blue-950/90 border border-amber-400/50 text-amber-300 font-bold py-3 px-4 text-xs sm:text-sm hover:bg-blue-900/90 active:scale-[0.99] transition disabled:opacity-50"
+                className="w-[72%] max-w-[250px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-blue-950/90 border border-amber-400/50 text-amber-300 font-bold py-3 px-4 text-xs sm:text-sm hover:bg-blue-900/90 active:scale-[0.99] transition disabled:opacity-50 touch-manipulation cursor-pointer select-none"
               >
                 <Pause className="w-4 h-4 fill-amber-300 shrink-0" />
                 <span className="truncate">
@@ -656,7 +686,7 @@ export default function DashboardPage() {
                   type="button"
                   onClick={handlePauseResume}
                   disabled={saving}
-                  className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-[0.99] transition disabled:opacity-50"
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-[0.99] transition disabled:opacity-50 touch-manipulation cursor-pointer select-none"
                 >
                   <Play className="w-4 h-4 fill-slate-950" />
                   RESUME
@@ -666,7 +696,7 @@ export default function DashboardPage() {
                   type="button"
                   onClick={handleStopAndSave}
                   disabled={saving}
-                  className="flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-[0.99] transition disabled:opacity-50"
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-[0.99] transition disabled:opacity-50 touch-manipulation cursor-pointer select-none"
                 >
                   <Square className="w-4 h-4 fill-white" />
                   {saving ? "SAVING..." : "FINISH"}
@@ -677,7 +707,7 @@ export default function DashboardPage() {
         </div>
 
         {/* 4) Compact Telemetry Details Card */}
-        <section className="shrink-0 rounded-2xl bg-black/75 backdrop-blur-2xl border border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.75)] p-2.5 space-y-1.5">
+        <section className="shrink-0 relative z-30 pointer-events-auto rounded-2xl bg-black/75 backdrop-blur-2xl border border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.75)] p-2.5 space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-white/75 px-0.5">
             <span>{todayFormatted}</span>
             <span
@@ -722,48 +752,48 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-1.5">
             <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
               <div className="text-[9px] uppercase text-slate-400 truncate">
-                Current Speed
+                Current Pace
               </div>
               <div className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums mt-0.5">
-                {diagnostics.currentSpeedKmh.toFixed(1)}
+                {formatPaceFromSpeedKmh(diagnostics.currentSpeedKmh)}
                 <span className="text-[10px] font-normal text-emerald-200/80 ml-1">
-                  km/h
+                  /km
                 </span>
               </div>
             </div>
 
-            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
               <div className="text-[9px] uppercase text-slate-400 truncate">
-                Max Speed
+                Best Pace
               </div>
               <div className="text-sm sm:text-base font-bold text-sky-400 tabular-nums mt-0.5">
-                {diagnostics.maxSpeedKmh.toFixed(1)}
+                {formatPaceFromSpeedKmh(diagnostics.maxSpeedKmh)}
                 <span className="text-[10px] font-normal text-sky-200/80 ml-1">
-                  km/h
+                  /km
                 </span>
               </div>
             </div>
 
-            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
-              <div className="text-[9px] uppercase text-slate-400 truncate">
-                Avg Speed
-              </div>
-              <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
-                {diagnostics.avgSpeedKmh.toFixed(1)}
-                <span className="text-[10px] font-normal text-violet-200/80 ml-1">
-                  km/h
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-black/55 border border-white/10 py-2 px-2 flex flex-col items-center justify-center text-center">
+            <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
               <div className="text-[9px] uppercase text-slate-400 truncate">
                 Avg Pace
               </div>
-              <div className="text-sm sm:text-base font-bold text-amber-400 tabular-nums mt-0.5">
+              <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
                 {formatPace(diagnostics.totalDistanceMeters, elapsedSeconds)}
+                <span className="text-[10px] font-normal text-violet-200/80 ml-1">
+                  /km
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/55 border border-white/10 py-1.5 px-2 flex flex-col items-center justify-center text-center">
+              <div className="text-[9px] uppercase text-slate-400 truncate">
+                Est. 5 km
+              </div>
+              <div className="text-sm sm:text-base font-bold text-amber-400 tabular-nums mt-0.5">
+                {formatEst5Km(diagnostics.avgSpeedKmh)}
                 <span className="text-[10px] font-normal text-amber-200/80 ml-1">
-                  min/km
+                  min
                 </span>
               </div>
             </div>

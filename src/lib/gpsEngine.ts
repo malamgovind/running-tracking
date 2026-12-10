@@ -58,14 +58,28 @@ export function formatDistance(meters: number): string {
 }
 
 export function formatDuration(totalSeconds: number): string {
-  const hrs = Math.floor(totalSeconds / 3600);
-  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const mins = Math.floor(totalSeconds / 60);
   const secs = Math.floor(totalSeconds % 60);
   const pad = (n: number) => n.toString().padStart(2, "0");
-  if (hrs > 0) {
-    return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
-  }
   return `${pad(mins)}:${pad(secs)}`;
+}
+
+export function formatPaceFromSpeedKmh(speedKmh: number): string {
+  const speedMps = speedKmh / 3.6;
+  if (!Number.isFinite(speedMps) || speedMps < 0.25) return "--:--";
+  const secPerKm = Math.min(Math.round(1000 / speedMps), 3599);
+  const mins = Math.floor(secPerKm / 60);
+  const secs = secPerKm % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function formatEst5Km(avgSpeedKmh: number): string {
+  const speedMps = avgSpeedKmh / 3.6;
+  if (!Number.isFinite(speedMps) || speedMps < 0.25) return "--:--";
+  const secFor5Km = Math.min(Math.round(5000 / speedMps), 35999);
+  const mins = Math.floor(secFor5Km / 60);
+  const secs = secFor5Km % 60;
+  return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
 
 export function formatPace(distanceMeters: number, durationSeconds: number): string {

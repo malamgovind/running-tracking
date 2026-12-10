@@ -375,7 +375,7 @@ export default function RunMap({
   };
 
   return (
-    <div className={`relative w-full h-full ${className}`}>
+    <div className={`relative z-10 overflow-hidden w-full h-full ${className}`}>
       <div
         ref={containerRef}
         className="w-full h-full relative"
@@ -394,7 +394,7 @@ export default function RunMap({
           type="button"
           onClick={handleRecenter}
           title="Recenter GPS"
-          className={`absolute bottom-3 right-3 z-10 min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-full backdrop-blur-xl border text-xs font-semibold shadow-lg active:scale-[0.98] transition ${
+          className={`absolute bottom-3 right-3 z-10 min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 rounded-full backdrop-blur-xl border text-xs font-semibold shadow-lg active:scale-[0.98] transition touch-manipulation cursor-pointer select-none ${
             followUser
               ? "bg-slate-950/70 border-[#00E5FF]/50 text-[#00E5FF]"
               : "bg-slate-950/85 border-white/20 text-white hover:border-[#00E5FF]"
