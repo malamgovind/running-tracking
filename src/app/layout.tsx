@@ -47,8 +47,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <link rel="preconnect" href="https://server.arcgisonline.com" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
-      <body className="min-h-full flex flex-col items-center justify-center bg-[#03050a] text-white overflow-x-hidden">
-        <div className="w-full max-w-[430px] mx-auto h-dvh overflow-hidden relative bg-[#070b14] sm:border-x sm:border-white/10 sm:shadow-2xl">
+      <body className="h-dvh w-full overflow-hidden bg-[#03050a] text-white flex items-center justify-center">
+        <div className="w-full max-w-[430px] h-dvh max-h-dvh overflow-hidden relative bg-[#070b14] flex flex-col sm:border-x sm:border-white/10 sm:shadow-2xl">
           {children}
         </div>
         <script

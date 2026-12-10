@@ -263,7 +263,7 @@ export default function ProfilePage() {
   }, [runs]);
 
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#060B19] text-white px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-8">
+    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-[#060B19] text-white px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-8">
       {/* Night-Theme Running Wallpaper Background */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img

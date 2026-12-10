@@ -498,7 +498,7 @@ export default function DashboardPage() {
         : "bg-rose-500/20 text-rose-300 border-rose-400/40";
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden flex flex-col text-white select-none">
+    <div className="relative h-full w-full overflow-hidden flex flex-col text-white select-none">
       {/* Night-Theme Running Wallpaper Background */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img

@@ -81,7 +81,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative min-h-dvh w-full flex items-center justify-center bg-[#060B19] text-white overflow-hidden px-4 py-6">
+    <div className="relative h-full w-full flex items-center justify-center bg-[#060B19] text-white overflow-hidden px-4 py-6">
       {/* Night-Theme Running Wallpaper Background */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
