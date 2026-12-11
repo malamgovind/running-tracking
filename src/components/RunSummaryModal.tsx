@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { X, Share2, Check, Clock, Gauge, Zap, TrendingUp } from "lucide-react";
 import { formatDistance, formatDuration } from "@/lib/gpsEngine";
+import { computeKilometerSplits } from "@/lib/splits";
 import type { RunRecord, RunSplit } from "@/types/run";
 
 const RunMap = dynamic(() => import("@/components/RunMap"), {
@@ -65,30 +66,15 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
     const shortDistLabel = `0 - ${Math.round(run.distance_meters)} mtr`;
 
     const resolvedSplits: RunSplit[] =
-      run.splits && run.splits.length > 0
+      run.splits &&
+      run.splits.length > 0 &&
+      !(run.distance_meters >= 1000 && run.splits.length === 1)
         ? run.splits
-        : run.distance_meters > 0 && run.duration_seconds > 0
-        ? [
-            {
-              segmentLabel:
-                run.distance_meters < 1000
-                  ? shortDistLabel
-                  : `0.0-${distKm.toFixed(2)} km`,
-              distanceKm: Number(distKm.toFixed(2)),
-              durationSec: run.duration_seconds,
-              paceFormatted: run.avg_pace.replace(" min/km", ""),
-              paceSecPerKm: Math.round(run.duration_seconds / Math.max(distKm, 0.001)),
-            },
-          ]
-        : [
-            {
-              segmentLabel: shortDistLabel,
-              distanceKm: 0,
-              durationSec: run.duration_seconds,
-              paceFormatted: "--:--",
-              paceSecPerKm: 0,
-            },
-          ];
+        : computeKilometerSplits(
+            routePoints,
+            run.distance_meters,
+            run.duration_seconds
+          );
 
     const validPaces = resolvedSplits
       .map((s) => s.paceSecPerKm)
@@ -288,7 +274,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                       {split.segmentLabel}
                     </span>
                     <span className="font-bold text-white tabular-nums">
-                      {split.paceFormatted}
+                      {split.paceFormatted} <span className="text-[10px] font-normal text-slate-400">/km</span>
                     </span>
                   </div>
                   <div className="h-2.5 w-full rounded-full bg-white/5 overflow-hidden">

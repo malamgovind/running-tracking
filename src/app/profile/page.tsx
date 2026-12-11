@@ -437,12 +437,23 @@ export default function ProfilePage() {
                           <div className="font-semibold text-sm truncate">
                             {run.title}
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
                             <span className="font-bold text-[#00E5FF]">
                               {formatDistance(run.distance_meters)}
                             </span>
                             <span>{formatDuration(run.duration_seconds)}</span>
-                            <span>Avg Pace {run.avg_pace} /km</span>
+                            <span>
+                              {run.avg_pace.replace(" min/km", "")} min/km
+                            </span>
+                            <span>
+                              {run.distance_meters < 10 || run.duration_seconds <= 0
+                                ? "0.0"
+                                : (
+                                    run.distance_meters /
+                                    (run.duration_seconds / 60)
+                                  ).toFixed(1)}{" "}
+                              m/min
+                            </span>
                           </div>
                         </div>
                         <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />

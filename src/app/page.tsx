@@ -44,6 +44,7 @@ import {
   saveUnsyncedRun,
   syncUnsyncedRuns,
 } from "@/lib/runSync";
+import { computeKilometerSplits } from "@/lib/splits";
 import type { Profile, RoutePoint, RunRecord, RunSplit } from "@/types/run";
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -543,22 +544,10 @@ export default function DashboardPage() {
     const smoothedMaxKmh = (smoothedMaxSpeedRef.current / 60) * 3.6;
     const safeMaxSpeed = Math.max(0, Math.min(smoothedMaxKmh, 50));
 
-    const finalSplits: RunSplit[] = [...splitsRef.current];
-    const remainingMeters = safeDistance - lastSplitMetersRef.current;
-    if (remainingMeters > 10) {
-      const startKm = (lastSplitMetersRef.current / 1000).toFixed(1);
-      const endKm = (safeDistance / 1000).toFixed(2);
-      const remKm = remainingMeters / 1000;
-      const remDuration = Math.max(1, safeDuration - lastSplitTimeRef.current);
-      const { paceFormatted, paceSecPerKm } = formatSplitPace(remDuration, remKm);
-      finalSplits.push({
-        segmentLabel: `${startKm}-${endKm} km`,
-        distanceKm: Number(remKm.toFixed(2)),
-        durationSec: remDuration,
-        paceFormatted,
-        paceSecPerKm,
-      });
-    }
+    const finalSplits: RunSplit[] =
+      splitsRef.current.length > 0 && safeDistance < 1000
+        ? splitsRef.current
+        : computeKilometerSplits(safePoints, safeDistance, safeDuration);
 
     const localRun: RunRecord = {
       id: `local-${Date.now()}`,
