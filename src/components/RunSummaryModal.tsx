@@ -69,7 +69,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
     if (!replayOpen || !isPlaying || routePoints.length <= 1) return;
 
     const totalPoints = routePoints.length;
-    const durationMs = 3500;
+    const durationMs = 7000;
     const startIndex = replayIndex >= totalPoints ? 1 : Math.max(1, replayIndex);
     const startFraction = startIndex / totalPoints;
     const startTime = performance.now();
@@ -359,10 +359,10 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         const cardR = 24;
         ctx.beginPath();
         ctx.roundRect(cardX, cardY, cardW, cardH, cardR);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
         ctx.fill();
         ctx.lineWidth = 1.5;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
         ctx.stroke();
 
         ctx.shadowColor = "rgba(0,0,0,0.92)";
@@ -462,19 +462,29 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
       {/* Main Content */}
       <div className="p-4 space-y-4 pb-8">
-        {/* Hero Header: Side-by-side Red Distance + Green Timing */}
+        {/* Hero Header: Spaced-out Labeled DISTANCE (Red) + TIME (Green) */}
         <div className="pt-1">
           <p className="text-xs font-medium text-slate-400">{dateRangeLabel}</p>
-          <div className="flex items-baseline gap-4 mt-1">
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-red-500">
-              {formatDistance(run.distance_meters)}
-            </h2>
-            <span className="text-3xl sm:text-4xl font-black tracking-tight text-emerald-400 tabular-nums">
-              {formatDuration(run.duration_seconds)}
-            </span>
+          <div className="flex items-center justify-between gap-6 mt-2">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                DISTANCE
+              </div>
+              <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-red-500">
+                {formatDistance(run.distance_meters)}
+              </h2>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                TIME
+              </div>
+              <span className="text-3xl sm:text-4xl font-black tracking-tight text-emerald-400 tabular-nums">
+                {formatDuration(run.duration_seconds)}
+              </span>
+            </div>
           </div>
           {run.title && (
-            <p className="text-xs text-emerald-400/90 font-medium mt-1">{run.title}</p>
+            <p className="text-xs text-emerald-400/90 font-medium mt-1.5">{run.title}</p>
           )}
         </div>
 
@@ -557,43 +567,46 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
           </div>
 
           <div className="space-y-3">
-            {splits.map((split, idx) => {
-              const barPercent =
-                slowestSec > 0 && split.paceSecPerKm > 0
-                  ? Math.max(
-                      24,
-                      Math.min(
-                        100,
-                        Math.round((fastestSec / split.paceSecPerKm) * 100)
-                      )
-                    )
-                  : 55;
-              const barColor = getPaceBarColor(
-                split.paceSecPerKm,
-                fastestSec,
-                slowestSec
+            {(() => {
+              const maxDurationSec = Math.max(
+                1,
+                ...splits.map((s) => s.durationSec || 0)
               );
+              return splits.map((split, idx) => {
+                const barPercent = Math.max(
+                  12,
+                  Math.min(
+                    96,
+                    Math.round((split.durationSec / maxDurationSec) * 96)
+                  )
+                );
+                const barColor = getPaceBarColor(
+                  split.paceSecPerKm,
+                  fastestSec,
+                  slowestSec
+                );
 
-  return (
-                <div
-                  key={`${split.segmentLabel}-${idx}`}
-                  className="flex items-center gap-3"
-                >
-                  <span className="w-20 shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-slate-200 tabular-nums">
-                    {split.segmentLabel}
-                  </span>
-                  <div className="flex-1 h-2.5 rounded-full bg-white/5 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${barColor}`}
-                      style={{ width: `${barPercent}%` }}
-                    />
+                return (
+                  <div
+                    key={`${split.segmentLabel}-${idx}`}
+                    className="flex items-center gap-3"
+                  >
+                    <span className="w-20 shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-slate-200 tabular-nums">
+                      {split.segmentLabel}
+                    </span>
+                    <div className="flex-1 h-2.5 rounded-full bg-white/5 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${barColor}`}
+                        style={{ width: `${barPercent}%` }}
+                      />
+                    </div>
+                    <span className="shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-white tabular-nums">
+                      {formatDuration(split.durationSec)}
+                    </span>
                   </div>
-                  <span className="shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-white tabular-nums">
-                    {formatDuration(split.durationSec)}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         </div>
       </div>
@@ -635,7 +648,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 <ArrowLeft className="w-5 h-5" />
               </button>
 
-              <div className="bg-white/20 backdrop-blur-md border border-white/35 rounded-2xl px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.35)] space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+              <div className="bg-white/10 backdrop-blur-[3px] border-[1.5px] border-white/60 rounded-2xl px-4 py-3 shadow-[0_4px_20px_rgba(0,0,0,0.25)] space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
                 <div className="text-4xl font-black tracking-tight text-red-500">
                   {formatDistance(run.distance_meters)}
                 </div>
