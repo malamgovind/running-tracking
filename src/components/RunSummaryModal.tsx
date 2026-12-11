@@ -13,6 +13,9 @@ import {
   Play,
   Pause,
   ArrowLeft,
+  Rewind,
+  FastForward,
+  Loader2,
 } from "lucide-react";
 import { formatDistance, formatDuration } from "@/lib/gpsEngine";
 import { computeKilometerSplits } from "@/lib/splits";
@@ -51,6 +54,8 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
   const [replayOpen, setReplayOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [replayIndex, setReplayIndex] = useState(0);
+  const [showControls, setShowControls] = useState(false);
+  const [exportingVideo, setExportingVideo] = useState(false);
 
   const routePoints = useMemo(
     () =>
@@ -76,13 +81,379 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       });
     }, stepMs);
 
-    return () => clearInterval(timer);
+    const handleExportVideo = async () => {
+    if (exportingVideo) return;
+    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+      await handleShare();
+      return;
+    }
+
+    setExportingVideo(true);
+    try {
+      const width = 720;
+      const height = 1280;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        await handleShare();
+        return;
+      }
+
+      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
+        ? "video/mp4"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+
+      const stream = canvas.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+      });
+
+      // Precompute route projection into canvas
+      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
+      const lats = pts.map((p) => p.lat);
+      const lngs = pts.map((p) => p.lng);
+      const minLat = Math.min(...lats);
+      const maxLat = Math.max(...lats);
+      const minLng = Math.min(...lngs);
+      const maxLng = Math.max(...lngs);
+      const pad = 120;
+      const drawW = width - pad * 2;
+      const drawH = height - 420;
+      const latSpan = Math.max(maxLat - minLat, 0.0005);
+      const lngSpan = Math.max(maxLng - minLng, 0.0005);
+
+      const project = (lat: number, lng: number) => ({
+        x: pad + ((lng - minLng) / lngSpan) * drawW,
+        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
+      });
+
+      recorder.start();
+      const totalFrames = 120; // ~4s at 30fps
+
+      for (let frame = 1; frame <= totalFrames; frame++) {
+        // Dark satellite-style background
+        ctx.fillStyle = "#070b14";
+        ctx.fillRect(0, 0, width, height);
+
+        // Subtle terrain grid
+        ctx.strokeStyle = "rgba(255,255,255,0.05)";
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < width; gx += 60) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, height);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < height; gy += 60) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(width, gy);
+          ctx.stroke();
+        }
+
+        // Draw animated route polyline
+        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
+        if (count >= 2) {
+          ctx.save();
+          ctx.strokeStyle = "#00E5FF";
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          const p0 = project(pts[0].lat, pts[0].lng);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < count; i++) {
+            const pi = project(pts[i].lat, pts[i].lng);
+            ctx.lineTo(pi.x, pi.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Start marker (green)
+        const startPt = project(pts[0].lat, pts[0].lng);
+        ctx.fillStyle = "#10b981";
+        ctx.beginPath();
+        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Current / Finish marker (red)
+        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Top-left bold stats overlay (button-free)
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 64px sans-serif";
+        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
+
+        ctx.font = "700 28px sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillText(`Kcal: ${calories}`, 44, 282);
+        ctx.restore();
+
+        await new Promise((r) => setTimeout(r, 33));
+      }
+
+      recorder.stop();
+      const blob = await donePromise;
+      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
+      const fileName = `run-${dateTag}.${ext}`;
+      const file = new File([blob], fileName, { type: mimeType });
+
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({ files: [file], title: run.title || "Ground Run" });
+          return;
+        } catch {
+          // Fallback to direct download
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      await handleShare();
+    } finally {
+      setExportingVideo(false);
+    }
+  };
+
+  return () => clearInterval(timer);
   }, [replayOpen, isPlaying, routePoints.length]);
 
   const openReplay = () => {
     setReplayIndex(routePoints.length > 1 ? 1 : routePoints.length);
     setIsPlaying(true);
+    setShowControls(false);
     setReplayOpen(true);
+  };
+
+  useEffect(() => {
+    if (!replayOpen || !showControls) return;
+    const hideTimer = setTimeout(() => {
+      setShowControls(false);
+    }, 2500);
+    const handleExportVideo = async () => {
+    if (exportingVideo) return;
+    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+      await handleShare();
+      return;
+    }
+
+    setExportingVideo(true);
+    try {
+      const width = 720;
+      const height = 1280;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        await handleShare();
+        return;
+      }
+
+      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
+        ? "video/mp4"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+
+      const stream = canvas.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+      });
+
+      // Precompute route projection into canvas
+      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
+      const lats = pts.map((p) => p.lat);
+      const lngs = pts.map((p) => p.lng);
+      const minLat = Math.min(...lats);
+      const maxLat = Math.max(...lats);
+      const minLng = Math.min(...lngs);
+      const maxLng = Math.max(...lngs);
+      const pad = 120;
+      const drawW = width - pad * 2;
+      const drawH = height - 420;
+      const latSpan = Math.max(maxLat - minLat, 0.0005);
+      const lngSpan = Math.max(maxLng - minLng, 0.0005);
+
+      const project = (lat: number, lng: number) => ({
+        x: pad + ((lng - minLng) / lngSpan) * drawW,
+        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
+      });
+
+      recorder.start();
+      const totalFrames = 120; // ~4s at 30fps
+
+      for (let frame = 1; frame <= totalFrames; frame++) {
+        // Dark satellite-style background
+        ctx.fillStyle = "#070b14";
+        ctx.fillRect(0, 0, width, height);
+
+        // Subtle terrain grid
+        ctx.strokeStyle = "rgba(255,255,255,0.05)";
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < width; gx += 60) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, height);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < height; gy += 60) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(width, gy);
+          ctx.stroke();
+        }
+
+        // Draw animated route polyline
+        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
+        if (count >= 2) {
+          ctx.save();
+          ctx.strokeStyle = "#00E5FF";
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          const p0 = project(pts[0].lat, pts[0].lng);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < count; i++) {
+            const pi = project(pts[i].lat, pts[i].lng);
+            ctx.lineTo(pi.x, pi.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Start marker (green)
+        const startPt = project(pts[0].lat, pts[0].lng);
+        ctx.fillStyle = "#10b981";
+        ctx.beginPath();
+        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Current / Finish marker (red)
+        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Top-left bold stats overlay (button-free)
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 64px sans-serif";
+        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
+
+        ctx.font = "700 28px sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillText(`Kcal: ${calories}`, 44, 282);
+        ctx.restore();
+
+        await new Promise((r) => setTimeout(r, 33));
+      }
+
+      recorder.stop();
+      const blob = await donePromise;
+      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
+      const fileName = `run-${dateTag}.${ext}`;
+      const file = new File([blob], fileName, { type: mimeType });
+
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({ files: [file], title: run.title || "Ground Run" });
+          return;
+        } catch {
+          // Fallback to direct download
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      await handleShare();
+    } finally {
+      setExportingVideo(false);
+    }
+  };
+
+  return () => clearTimeout(hideTimer);
+  }, [replayOpen, showControls, replayIndex, isPlaying]);
+
+  const stepReplay = (deltaPercent: number) => {
+    if (routePoints.length <= 1) return;
+    const step = Math.max(1, Math.round(routePoints.length * deltaPercent));
+    setReplayIndex((prev) =>
+      Math.max(1, Math.min(routePoints.length, prev + step))
+    );
+    setShowControls(true);
+  };
+
+  const handleSeek = (percent: number) => {
+    if (routePoints.length <= 1) return;
+    const nextIdx = Math.max(
+      1,
+      Math.min(routePoints.length, Math.round((percent / 100) * routePoints.length))
+    );
+    setReplayIndex(nextIdx);
+    setShowControls(true);
   };
 
   const togglePlayPause = () => {
@@ -189,6 +560,175 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       } catch {
         // Ignore clipboard errors
       }
+    }
+  };
+
+  const handleExportVideo = async () => {
+    if (exportingVideo) return;
+    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+      await handleShare();
+      return;
+    }
+
+    setExportingVideo(true);
+    try {
+      const width = 720;
+      const height = 1280;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        await handleShare();
+        return;
+      }
+
+      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
+        ? "video/mp4"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+
+      const stream = canvas.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+      });
+
+      // Precompute route projection into canvas
+      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
+      const lats = pts.map((p) => p.lat);
+      const lngs = pts.map((p) => p.lng);
+      const minLat = Math.min(...lats);
+      const maxLat = Math.max(...lats);
+      const minLng = Math.min(...lngs);
+      const maxLng = Math.max(...lngs);
+      const pad = 120;
+      const drawW = width - pad * 2;
+      const drawH = height - 420;
+      const latSpan = Math.max(maxLat - minLat, 0.0005);
+      const lngSpan = Math.max(maxLng - minLng, 0.0005);
+
+      const project = (lat: number, lng: number) => ({
+        x: pad + ((lng - minLng) / lngSpan) * drawW,
+        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
+      });
+
+      recorder.start();
+      const totalFrames = 120; // ~4s at 30fps
+
+      for (let frame = 1; frame <= totalFrames; frame++) {
+        // Dark satellite-style background
+        ctx.fillStyle = "#070b14";
+        ctx.fillRect(0, 0, width, height);
+
+        // Subtle terrain grid
+        ctx.strokeStyle = "rgba(255,255,255,0.05)";
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < width; gx += 60) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, height);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < height; gy += 60) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(width, gy);
+          ctx.stroke();
+        }
+
+        // Draw animated route polyline
+        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
+        if (count >= 2) {
+          ctx.save();
+          ctx.strokeStyle = "#00E5FF";
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          const p0 = project(pts[0].lat, pts[0].lng);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < count; i++) {
+            const pi = project(pts[i].lat, pts[i].lng);
+            ctx.lineTo(pi.x, pi.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Start marker (green)
+        const startPt = project(pts[0].lat, pts[0].lng);
+        ctx.fillStyle = "#10b981";
+        ctx.beginPath();
+        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Current / Finish marker (red)
+        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Top-left bold stats overlay (button-free)
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 64px sans-serif";
+        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
+
+        ctx.font = "700 28px sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillText(`Kcal: ${calories}`, 44, 282);
+        ctx.restore();
+
+        await new Promise((r) => setTimeout(r, 33));
+      }
+
+      recorder.stop();
+      const blob = await donePromise;
+      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
+      const fileName = `run-${dateTag}.${ext}`;
+      const file = new File([blob], fileName, { type: mimeType });
+
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({ files: [file], title: run.title || "Ground Run" });
+          return;
+        } catch {
+          // Fallback to direct download
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      await handleShare();
+    } finally {
+      setExportingVideo(false);
     }
   };
 
@@ -342,12 +882,181 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 slowestSec
               );
 
-              return (
+              const handleExportVideo = async () => {
+    if (exportingVideo) return;
+    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+      await handleShare();
+      return;
+    }
+
+    setExportingVideo(true);
+    try {
+      const width = 720;
+      const height = 1280;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        await handleShare();
+        return;
+      }
+
+      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
+        ? "video/mp4"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+
+      const stream = canvas.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+      });
+
+      // Precompute route projection into canvas
+      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
+      const lats = pts.map((p) => p.lat);
+      const lngs = pts.map((p) => p.lng);
+      const minLat = Math.min(...lats);
+      const maxLat = Math.max(...lats);
+      const minLng = Math.min(...lngs);
+      const maxLng = Math.max(...lngs);
+      const pad = 120;
+      const drawW = width - pad * 2;
+      const drawH = height - 420;
+      const latSpan = Math.max(maxLat - minLat, 0.0005);
+      const lngSpan = Math.max(maxLng - minLng, 0.0005);
+
+      const project = (lat: number, lng: number) => ({
+        x: pad + ((lng - minLng) / lngSpan) * drawW,
+        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
+      });
+
+      recorder.start();
+      const totalFrames = 120; // ~4s at 30fps
+
+      for (let frame = 1; frame <= totalFrames; frame++) {
+        // Dark satellite-style background
+        ctx.fillStyle = "#070b14";
+        ctx.fillRect(0, 0, width, height);
+
+        // Subtle terrain grid
+        ctx.strokeStyle = "rgba(255,255,255,0.05)";
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < width; gx += 60) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, height);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < height; gy += 60) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(width, gy);
+          ctx.stroke();
+        }
+
+        // Draw animated route polyline
+        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
+        if (count >= 2) {
+          ctx.save();
+          ctx.strokeStyle = "#00E5FF";
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          const p0 = project(pts[0].lat, pts[0].lng);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < count; i++) {
+            const pi = project(pts[i].lat, pts[i].lng);
+            ctx.lineTo(pi.x, pi.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Start marker (green)
+        const startPt = project(pts[0].lat, pts[0].lng);
+        ctx.fillStyle = "#10b981";
+        ctx.beginPath();
+        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Current / Finish marker (red)
+        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Top-left bold stats overlay (button-free)
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 64px sans-serif";
+        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
+
+        ctx.font = "700 28px sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillText(`Kcal: ${calories}`, 44, 282);
+        ctx.restore();
+
+        await new Promise((r) => setTimeout(r, 33));
+      }
+
+      recorder.stop();
+      const blob = await donePromise;
+      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
+      const fileName = `run-${dateTag}.${ext}`;
+      const file = new File([blob], fileName, { type: mimeType });
+
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({ files: [file], title: run.title || "Ground Run" });
+          return;
+        } catch {
+          // Fallback to direct download
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      await handleShare();
+    } finally {
+      setExportingVideo(false);
+    }
+  };
+
+  return (
                 <div
                   key={`${split.segmentLabel}-${idx}`}
                   className="flex items-center gap-3"
                 >
-                  <span className="w-16 shrink-0 text-xs text-slate-300 font-medium tabular-nums">
+                  <span className="w-20 shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-slate-200 tabular-nums">
                     {split.segmentLabel}
                   </span>
                   <div className="flex-1 h-2.5 rounded-full bg-white/5 overflow-hidden">
@@ -356,7 +1065,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                       style={{ width: `${barPercent}%` }}
                     />
                   </div>
-                  <span className="shrink-0 text-xs font-bold text-white tabular-nums">
+                  <span className="shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-white tabular-nums">
                     {formatDuration(split.durationSec)}
                   </span>
                 </div>
@@ -369,7 +1078,10 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       {/* Full-Screen Route Replay Overlay */}
       {replayOpen && (
         <div className="absolute inset-0 z-[60] bg-[#070b14] flex flex-col">
-          <div className="relative flex-1 w-full h-full">
+          <div
+            className="relative flex-1 w-full h-full"
+            onClick={() => setShowControls((prev) => !prev)}
+          >
             <RunMap
               routePoints={animatedPoints}
               showStopPin={replayIndex >= routePoints.length}
@@ -378,61 +1090,123 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
               className="w-full h-full"
             />
 
-            {/* Top-left Back Arrow & Bold White Overlay Stats */}
+            {/* Top-left Back Arrow & Large Bold White Overlay Stats */}
             <div className="absolute top-4 left-4 z-10 space-y-3 pointer-events-none">
               <button
                 type="button"
-                onClick={() => setReplayOpen(false)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setReplayOpen(false);
+                }}
                 aria-label="Close replay"
                 className="pointer-events-auto w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/70 active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
 
-              <div className="space-y-1 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+              <div className="space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
                 <div className="text-4xl font-black tracking-tight text-white">
                   {formatDistance(run.distance_meters)}
                 </div>
-                <div className="text-xs font-semibold text-white/90">
-                  Moving time:{" "}
-                  <span className="font-bold text-white">
-                    {formatDuration(run.duration_seconds)}
-                  </span>
+                <div className="text-lg font-bold text-white">
+                  Moving Time: {formatDuration(run.duration_seconds)}
                 </div>
-                <div className="text-xs font-semibold text-white/90">
-                  Pace(min/km):{" "}
-                  <span className="font-bold text-white">
-                    {run.avg_pace.replace(" min/km", "")}
-                  </span>
+                <div className="text-lg font-bold text-white">
+                  Pace (min/km): {run.avg_pace.replace(" min/km", "")}
                 </div>
-                <div className="text-xs font-semibold text-white/90">
-                  Kcal: <span className="font-bold text-white">{calories}</span>
+                <div className="text-lg font-bold text-white">
+                  Max Speed: {maxSpeedKmh} km/h
+                </div>
+                <div className="text-lg font-bold text-white">
+                  Kcal: {calories}
                 </div>
               </div>
             </div>
 
-            {/* Center Play/Pause Replay Toggle */}
-            <button
-              type="button"
-              onClick={togglePlayPause}
-              aria-label={isPlaying ? "Pause replay" : "Play replay"}
-              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-14 h-14 rounded-full bg-black/55 backdrop-blur-md border border-white/25 flex items-center justify-center text-white hover:bg-black/75 active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
-            >
-              {isPlaying ? (
-                <Pause className="w-6 h-6 fill-white" />
-              ) : (
-                <Play className="w-6 h-6 fill-white ml-0.5" />
-              )}
-            </button>
+            {/* Auto-Hiding Center 3-Button Transport Cluster + Timeline Seek Bar */}
+            {showControls && (
+              <>
+                <div
+                  className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-4"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => stepReplay(-0.15)}
+                    aria-label="Rewind 15%"
+                    className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center text-white hover:bg-black/80 active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
+                  >
+                    <Rewind className="w-5 h-5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      togglePlayPause();
+                      setShowControls(true);
+                    }}
+                    aria-label={isPlaying ? "Pause replay" : "Play replay"}
+                    className="w-14 h-14 rounded-full bg-black/65 backdrop-blur-md border border-white/30 flex items-center justify-center text-white hover:bg-black/85 active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-6 h-6 fill-white" />
+                    ) : (
+                      <Play className="w-6 h-6 fill-white ml-0.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => stepReplay(0.15)}
+                    aria-label="Forward 15%"
+                    className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center text-white hover:bg-black/80 active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
+                  >
+                    <FastForward className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div
+                  className="absolute bottom-24 inset-x-6 z-20 flex items-center gap-3 bg-black/60 backdrop-blur-md rounded-full px-4 py-2 border border-white/15"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="text-[11px] font-bold text-white tabular-nums">
+                    {Math.round(
+                      (replayIndex / Math.max(1, routePoints.length)) * 100
+                    )}
+                    %
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(
+                      (replayIndex / Math.max(1, routePoints.length)) * 100
+                    )}
+                    onChange={(e) => handleSeek(Number(e.target.value))}
+                    className="flex-1 accent-emerald-400 cursor-pointer"
+                    aria-label="Seek route replay"
+                  />
+                </div>
+              </>
+            )}
 
             {/* Bottom Green SAVE & SHARE Pill Button */}
-            <div className="absolute bottom-6 inset-x-6 z-10 flex justify-center">
+            <div
+              className="absolute bottom-6 inset-x-6 z-10 flex justify-center"
+              onClick={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
-                onClick={handleShare}
-                className="w-full max-w-[280px] py-3.5 px-6 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.5)] active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer flex items-center justify-center gap-2"
+                onClick={handleExportVideo}
+                disabled={exportingVideo}
+                className="w-full max-w-[280px] py-3.5 px-6 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-75 text-slate-950 font-extrabold text-sm tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.5)] active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer flex items-center justify-center gap-2"
               >
-                {copied ? (
+                {exportingVideo ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Generating clean video...
+                  </>
+                ) : copied ? (
                   <>
                     <Check className="w-4 h-4" />
                     COPIED TO CLIPBOARD
