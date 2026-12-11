@@ -5,7 +5,6 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
   Play,
-  Pause,
   Square,
   ShieldAlert,
   RefreshCw,
@@ -96,7 +95,6 @@ export default function DashboardPage() {
   } | null>(null);
 
   const [runState, setRunState] = useState<RunState>("idle");
-  const [stopConfirmPending, setStopConfirmPending] = useState(false);
   const [countdownValue, setCountdownValue] = useState<number | "GO!">(5);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
@@ -177,7 +175,14 @@ export default function DashboardPage() {
   const [smoothedMaxSpeedMPerMin, setSmoothedMaxSpeedMPerMin] = useState(0);
   const smoothedMaxSpeedRef = useRef(0);
   const startedModeRef = useRef<"25min" | "unlimited">("25min");
+  const autoStoppedRef = useRef(false);
+  const runStateRef = useRef<RunState>("idle");
+  const stopAndSaveRef = useRef<() => void>(() => {});
   const checkpoint25MinRef = useRef<Checkpoint25Min | null>(null);
+
+  useEffect(() => {
+    runStateRef.current = runState;
+  }, [runState]);
   const spokenTimeMilestonesRef = useRef<Set<number>>(new Set());
   const spokenDistMilestonesRef = useRef<Set<number>>(new Set());
   const speechQueueRef = useRef<string[]>([]);
@@ -482,10 +487,22 @@ export default function DashboardPage() {
         },
       ];
 
-      for (const m of distMilestones) {
-        if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
-          spokenDistMilestonesRef.current.add(m.meters);
-          enqueueSpeech(m.text);
+      if (runStateRef.current === "running") {
+        for (const m of distMilestones) {
+          if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
+            spokenDistMilestonesRef.current.add(m.meters);
+            enqueueSpeech(m.text);
+          }
+        }
+
+        // Auto-stop at 5.00 km (5000m) when run started in 25 Min mode (Condition B & C)
+        if (
+          startedModeRef.current === "25min" &&
+          dist >= 5000 &&
+          !autoStoppedRef.current
+        ) {
+          autoStoppedRef.current = true;
+          stopAndSaveRef.current();
         }
       }
     };
@@ -685,6 +702,16 @@ export default function DashboardPage() {
           enqueueSpeech(m.text);
         }
       }
+
+      // Auto-stop at 5.00 km (5000m) when run started in 25 Min mode (Condition B & C)
+      if (
+        startedModeRef.current === "25min" &&
+        dist >= 5000 &&
+        !autoStoppedRef.current
+      ) {
+        autoStoppedRef.current = true;
+        stopAndSaveRef.current();
+      }
     }, 1000);
     return () => clearInterval(interval);
   }, [runState]);
@@ -717,6 +744,7 @@ export default function DashboardPage() {
     lastFilteredCoordRef.current = null;
     smoothedMaxSpeedRef.current = 0;
     startedModeRef.current = runMode;
+    autoStoppedRef.current = false;
     checkpoint25MinRef.current = null;
     spokenTimeMilestonesRef.current.clear();
     spokenDistMilestonesRef.current.clear();
@@ -744,17 +772,6 @@ export default function DashboardPage() {
         enqueueSpeech("Start");
       }
     }, 1000);
-  };
-
-  const handlePauseResume = () => {
-    if (runState === "running") {
-      gpsEngineRef.current.setRecording(false);
-      setRunState("paused");
-    } else if (runState === "paused") {
-      setStopConfirmPending(false);
-      gpsEngineRef.current.setRecording(true);
-      setRunState("running");
-    }
   };
 
   const handleStopAndSave = () => {
@@ -827,6 +844,8 @@ export default function DashboardPage() {
       }
     })();
   };
+
+  stopAndSaveRef.current = handleStopAndSave;
 
   const signalBadgeColor =
     diagnostics.signalStatus === "LOCKED"
@@ -1045,38 +1064,16 @@ export default function DashboardPage() {
                     ? "WAITING FOR GPS..."
                     : "ENABLE GPS TO START"}
               </button>
-            ) : runState === "running" || runState === "countdown" ? (
+            ) : (
               <button
                 type="button"
-                onClick={handlePauseResume}
+                onClick={handleStopAndSave}
                 disabled={saving || runState === "countdown"}
-                className="w-[72%] max-w-[250px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-blue-950/90 border border-amber-400/50 text-amber-300 font-bold py-3 px-4 text-xs sm:text-sm hover:bg-blue-900/90 active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
+                className="w-[78%] max-w-[270px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-5 text-sm sm:text-base shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
               >
-                <Pause className="w-4 h-4 fill-amber-300 shrink-0" />
-                <span className="truncate">STOP</span>
+                <Square className="w-4 h-4 fill-white shrink-0" />
+                <span>{saving ? "SAVING..." : "STOP & SAVE"}</span>
               </button>
-            ) : (
-              <div className="w-[88%] max-w-[340px] mx-auto grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handlePauseResume}
-                  disabled={saving}
-                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
-                >
-                  <Play className="w-4 h-4 fill-slate-950" />
-                  RESUME
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleStopAndSave}
-                  disabled={saving}
-                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
-                >
-                  <Square className="w-4 h-4 fill-white" />
-                  {saving ? "SAVING..." : "FINISH"}
-                </button>
-              </div>
             )}
           </div>
         </div>
