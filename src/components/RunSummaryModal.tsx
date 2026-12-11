@@ -56,6 +56,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
   const [replayIndex, setReplayIndex] = useState(0);
   const [showControls, setShowControls] = useState(false);
   const [sharingImage, setSharingImage] = useState(false);
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const mapWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const routePoints = useMemo(
@@ -210,9 +211,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
     try {
       const width = 1080;
-      const splitRowH = 54;
-      const splitsCardH = 110 + splits.length * splitRowH;
-      const height = 1060 + splitsCardH;
+      const height = 1350;
 
       const canvas = document.createElement("canvas");
       canvas.width = width;
@@ -223,38 +222,38 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         throw new Error("Canvas context unavailable");
       }
 
-      // Background
+      // Solid dark background (JPEG has no alpha channel)
       ctx.fillStyle = "#070b14";
       ctx.fillRect(0, 0, width, height);
 
       // 1. Header & Branding
       ctx.fillStyle = "#10b981";
-      ctx.font = "800 26px sans-serif";
-      ctx.fillText("MG RUNNING TRACKING", 56, 72);
+      ctx.font = "800 24px sans-serif";
+      ctx.fillText("MG RUNNING TRACKING", 56, 60);
 
       ctx.fillStyle = "#94a3b8";
-      ctx.font = "600 24px sans-serif";
-      ctx.fillText(dateRangeLabel, 56, 112);
+      ctx.font = "600 22px sans-serif";
+      ctx.fillText(dateRangeLabel, 56, 94);
 
       // 2. Hero Distance (Red) & Time (Green)
       ctx.fillStyle = "#94a3b8";
-      ctx.font = "700 20px sans-serif";
-      ctx.fillText("DISTANCE", 56, 174);
-      ctx.fillText("TIME", 560, 174);
+      ctx.font = "700 18px sans-serif";
+      ctx.fillText("DISTANCE", 56, 146);
+      ctx.fillText("TIME", 560, 146);
 
       ctx.fillStyle = "#ef4444";
-      ctx.font = "900 68px sans-serif";
-      ctx.fillText(formatDistance(run.distance_meters), 56, 246);
+      ctx.font = "900 62px sans-serif";
+      ctx.fillText(formatDistance(run.distance_meters), 56, 212);
 
       ctx.fillStyle = "#34d399";
-      ctx.font = "900 68px sans-serif";
-      ctx.fillText(formatDuration(run.duration_seconds), 560, 246);
+      ctx.font = "900 62px sans-serif";
+      ctx.fillText(formatDuration(run.duration_seconds), 560, 212);
 
       // 3. Satellite Route Map Snapshot
       const mapX = 56;
-      const mapY = 290;
+      const mapY = 246;
       const mapW = width - 112;
-      const mapH = 400;
+      const mapH = 340;
 
       ctx.save();
       ctx.beginPath();
@@ -307,36 +306,40 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       ctx.stroke();
 
       // 4. Training Data 2x2 Grid
-      const gridY = 720;
+      const gridY = 612;
       const cardW = (mapW - 24) / 2;
-      const cardH = 136;
+      const cardH = 118;
       const gridItems = [
         { label: "Moving Time", value: formatDuration(run.duration_seconds), x: mapX, y: gridY },
         { label: "Avg Pace", value: run.avg_pace, x: mapX + cardW + 24, y: gridY },
-        { label: "Avg Speed", value: `${avgSpeedKmh} km/h`, x: mapX, y: gridY + cardH + 20 },
-        { label: "Max Speed", value: `${maxSpeedKmh} km/h`, x: mapX + cardW + 24, y: gridY + cardH + 20 },
+        { label: "Avg Speed", value: `${avgSpeedKmh} km/h`, x: mapX, y: gridY + cardH + 16 },
+        { label: "Max Speed", value: `${maxSpeedKmh} km/h`, x: mapX + cardW + 24, y: gridY + cardH + 16 },
       ];
 
       for (const item of gridItems) {
         ctx.fillStyle = "#0d1424";
         ctx.beginPath();
-        ctx.roundRect(item.x, item.y, cardW, cardH, 22);
+        ctx.roundRect(item.x, item.y, cardW, cardH, 20);
         ctx.fill();
         ctx.strokeStyle = "rgba(255,255,255,0.1)";
         ctx.lineWidth = 2;
         ctx.stroke();
 
         ctx.fillStyle = "#94a3b8";
-        ctx.font = "600 22px sans-serif";
-        ctx.fillText(item.label, item.x + 28, item.y + 48);
+        ctx.font = "600 20px sans-serif";
+        ctx.fillText(item.label, item.x + 24, item.y + 42);
 
         ctx.fillStyle = "#ffffff";
-        ctx.font = "800 38px sans-serif";
-        ctx.fillText(item.value, item.x + 28, item.y + 102);
+        ctx.font = "800 34px sans-serif";
+        ctx.fillText(item.value, item.x + 24, item.y + 92);
       }
 
-      // 5. Split Pace Breakdown Card
-      const splitY = gridY + cardH * 2 + 48;
+      // 5. Split Pace Breakdown Card (scaled cleanly to fit 1080x1350)
+      const splitY = gridY + cardH * 2 + 40;
+      const splitsCardH = height - splitY - 40;
+      const availableRowsH = Math.max(60, splitsCardH - 80);
+      const splitRowH = Math.min(48, Math.floor(availableRowsH / Math.max(1, splits.length)));
+
       ctx.fillStyle = "#0d1424";
       ctx.beginPath();
       ctx.roundRect(mapX, splitY, mapW, splitsCardH, 24);
@@ -346,18 +349,19 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       ctx.stroke();
 
       ctx.fillStyle = "#94a3b8";
-      ctx.font = "700 22px sans-serif";
-      ctx.fillText("SPLIT PACE (MIN/KM)", mapX + 28, splitY + 48);
+      ctx.font = "700 20px sans-serif";
+      ctx.fillText("SPLIT PACE (MIN/KM)", mapX + 24, splitY + 42);
 
       const maxDur = Math.max(1, ...splits.map((s) => s.durationSec || 0));
       splits.forEach((split, idx) => {
-        const rowY = splitY + 96 + idx * splitRowH;
+        const rowY = splitY + 86 + idx * splitRowH;
+        if (rowY > splitY + splitsCardH - 16) return;
         ctx.fillStyle = "#e2e8f0";
-        ctx.font = "800 26px sans-serif";
-        ctx.fillText(split.segmentLabel, mapX + 28, rowY);
+        ctx.font = "800 24px sans-serif";
+        ctx.fillText(split.segmentLabel, mapX + 24, rowY);
 
-        const barX = mapX + 170;
-        const barMaxW = mapW - 330;
+        const barX = mapX + 160;
+        const barMaxW = mapW - 310;
         const barW = Math.max(
           Math.round(barMaxW * 0.12),
           Math.min(
@@ -368,7 +372,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
         ctx.fillStyle = "rgba(255,255,255,0.06)";
         ctx.beginPath();
-        ctx.roundRect(barX, rowY - 18, barMaxW, 18, 9);
+        ctx.roundRect(barX, rowY - 16, barMaxW, 16, 8);
         ctx.fill();
 
         const barColorHex =
@@ -384,37 +388,39 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
         ctx.fillStyle = barColorHex;
         ctx.beginPath();
-        ctx.roundRect(barX, rowY - 18, barW, 18, 9);
+        ctx.roundRect(barX, rowY - 16, barW, 16, 8);
         ctx.fill();
 
         ctx.fillStyle = "#ffffff";
-        ctx.font = "800 26px sans-serif";
-        ctx.fillText(formatDuration(split.durationSec), mapX + mapW - 130, rowY);
+        ctx.font = "800 24px sans-serif";
+        ctx.fillText(formatDuration(split.durationSec), mapX + mapW - 120, rowY);
       });
 
       const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png")
+        canvas.toBlob(resolve, "image/jpeg", 0.92)
       );
+
+      // Copy formatted text summary silently to clipboard
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        navigator.clipboard.writeText(summaryText).catch(() => {});
+      }
 
       if (blob) {
         const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
-        const fileName = `run-summary-${dateTag}.png`;
-        const summaryPngFile = new File([blob], fileName, { type: "image/png" });
+        const fileName = `run-summary-${dateTag}.jpg`;
+        const jpegFile = new File([blob], fileName, { type: "image/jpeg" });
 
         if (
           typeof navigator !== "undefined" &&
           navigator.canShare &&
-          navigator.canShare({ files: [summaryPngFile] })
+          navigator.canShare({ files: [jpegFile] })
         ) {
           try {
-            await navigator.share({
-              title: run.title || "MG Running Tracking Summary",
-              text: summaryText,
-              files: [summaryPngFile],
-            });
+            // Share ONLY files so Instagram Direct & social apps accept it cleanly
+            await navigator.share({ files: [jpegFile] });
             return;
           } catch {
-            // Fall back to download + clipboard below
+            // Fall back to download + toast below
           }
         }
 
@@ -426,12 +432,13 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-      }
 
-      if (typeof navigator !== "undefined" && navigator.clipboard) {
-        await navigator.clipboard.writeText(summaryText);
         setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        setShareToast("Summary photo downloaded & details copied!");
+        setTimeout(() => {
+          setCopied(false);
+          setShareToast(null);
+        }, 3000);
       }
     } catch {
       if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -494,6 +501,13 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
           )}
         </button>
       </div>
+
+      {/* Share Toast */}
+      {shareToast && (
+        <div className="mx-4 mt-3 px-3 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold text-center">
+          {shareToast}
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="p-4 space-y-4 pb-8">
