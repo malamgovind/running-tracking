@@ -69,199 +69,30 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
     if (!replayOpen || !isPlaying || routePoints.length <= 1) return;
 
     const totalPoints = routePoints.length;
-    const stepMs = Math.max(30, Math.floor(6000 / totalPoints));
+    const durationMs = 3500;
+    const startIndex = replayIndex >= totalPoints ? 1 : Math.max(1, replayIndex);
+    const startFraction = startIndex / totalPoints;
+    const startTime = performance.now();
+    let rafId = 0;
 
-    const timer = setInterval(() => {
-      setReplayIndex((prev) => {
-        if (prev >= totalPoints) {
-          setIsPlaying(false);
-          return totalPoints;
-        }
-        return prev + 1;
-      });
-    }, stepMs);
-
-    const handleExportVideo = async () => {
-    if (exportingVideo) return;
-    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
-      await handleShare();
-      return;
-    }
-
-    setExportingVideo(true);
-    try {
-      const width = 720;
-      const height = 1280;
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        await handleShare();
-        return;
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, startFraction + (elapsed / durationMs) * (1 - startFraction));
+      const nextIdx = Math.max(1, Math.min(totalPoints, Math.round(progress * totalPoints)));
+      setReplayIndex(nextIdx);
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setIsPlaying(false);
       }
+    };
 
-      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
-        ? "video/mp4"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, { mimeType });
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-
-      const donePromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-      });
-
-      // Precompute route projection into canvas
-      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
-      const lats = pts.map((p) => p.lat);
-      const lngs = pts.map((p) => p.lng);
-      const minLat = Math.min(...lats);
-      const maxLat = Math.max(...lats);
-      const minLng = Math.min(...lngs);
-      const maxLng = Math.max(...lngs);
-      const pad = 120;
-      const drawW = width - pad * 2;
-      const drawH = height - 420;
-      const latSpan = Math.max(maxLat - minLat, 0.0005);
-      const lngSpan = Math.max(maxLng - minLng, 0.0005);
-
-      const project = (lat: number, lng: number) => ({
-        x: pad + ((lng - minLng) / lngSpan) * drawW,
-        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
-      });
-
-      recorder.start();
-      const totalFrames = 120; // ~4s at 30fps
-
-      for (let frame = 1; frame <= totalFrames; frame++) {
-        // Dark satellite-style background
-        ctx.fillStyle = "#070b14";
-        ctx.fillRect(0, 0, width, height);
-
-        // Subtle terrain grid
-        ctx.strokeStyle = "rgba(255,255,255,0.05)";
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < width; gx += 60) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, height);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < height; gy += 60) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(width, gy);
-          ctx.stroke();
-        }
-
-        // Draw animated route polyline
-        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
-        if (count >= 2) {
-          ctx.save();
-          ctx.strokeStyle = "#00E5FF";
-          ctx.lineWidth = 8;
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
-          ctx.shadowBlur = 16;
-          ctx.beginPath();
-          const p0 = project(pts[0].lat, pts[0].lng);
-          ctx.moveTo(p0.x, p0.y);
-          for (let i = 1; i < count; i++) {
-            const pi = project(pts[i].lat, pts[i].lng);
-            ctx.lineTo(pi.x, pi.y);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Start marker (green)
-        const startPt = project(pts[0].lat, pts[0].lng);
-        ctx.fillStyle = "#10b981";
-        ctx.beginPath();
-        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Current / Leading moving head dot (red with crisp white border & glow)
-        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
-        ctx.save();
-        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
-        ctx.shadowBlur = 14;
-        ctx.fillStyle = "#ef4444";
-        ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.restore();
-
-        // Top-left bold color-coded stats overlay (button-free)
-        ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.92)";
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = "#ef4444";
-        ctx.font = "900 64px sans-serif";
-        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
-
-        ctx.font = "800 28px sans-serif";
-        ctx.fillStyle = "#22c55e";
-        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
-        ctx.fillStyle = "#facc15";
-        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
-        ctx.fillStyle = "#38bdf8";
-        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
-        ctx.fillStyle = "#fb923c";
-        ctx.fillText(`Kcal: ${calories}`, 44, 282);
-        ctx.restore();
-
-        await new Promise((r) => setTimeout(r, 33));
-      }
-
-      recorder.stop();
-      const blob = await donePromise;
-      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
-      const fileName = `run-${dateTag}.${ext}`;
-      const file = new File([blob], fileName, { type: mimeType });
-
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.canShare &&
-        navigator.canShare({ files: [file] })
-      ) {
-        try {
-          await navigator.share({ files: [file], title: run.title || "Ground Run" });
-          return;
-        } catch {
-          // Fallback to direct download
-        }
-      }
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      await handleShare();
-    } finally {
-      setExportingVideo(false);
-    }
-  };
-
-  return () => clearInterval(timer);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replayOpen, isPlaying, routePoints.length]);
+
+
 
   const openReplay = () => {
     setReplayIndex(routePoints.length > 1 ? 1 : routePoints.length);
@@ -269,193 +100,6 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
     setShowControls(false);
     setReplayOpen(true);
   };
-
-  useEffect(() => {
-    if (!replayOpen || !showControls) return;
-    const hideTimer = setTimeout(() => {
-      setShowControls(false);
-    }, 2500);
-    const handleExportVideo = async () => {
-    if (exportingVideo) return;
-    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
-      await handleShare();
-      return;
-    }
-
-    setExportingVideo(true);
-    try {
-      const width = 720;
-      const height = 1280;
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        await handleShare();
-        return;
-      }
-
-      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
-        ? "video/mp4"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, { mimeType });
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-
-      const donePromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-      });
-
-      // Precompute route projection into canvas
-      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
-      const lats = pts.map((p) => p.lat);
-      const lngs = pts.map((p) => p.lng);
-      const minLat = Math.min(...lats);
-      const maxLat = Math.max(...lats);
-      const minLng = Math.min(...lngs);
-      const maxLng = Math.max(...lngs);
-      const pad = 120;
-      const drawW = width - pad * 2;
-      const drawH = height - 420;
-      const latSpan = Math.max(maxLat - minLat, 0.0005);
-      const lngSpan = Math.max(maxLng - minLng, 0.0005);
-
-      const project = (lat: number, lng: number) => ({
-        x: pad + ((lng - minLng) / lngSpan) * drawW,
-        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
-      });
-
-      recorder.start();
-      const totalFrames = 120; // ~4s at 30fps
-
-      for (let frame = 1; frame <= totalFrames; frame++) {
-        // Dark satellite-style background
-        ctx.fillStyle = "#070b14";
-        ctx.fillRect(0, 0, width, height);
-
-        // Subtle terrain grid
-        ctx.strokeStyle = "rgba(255,255,255,0.05)";
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < width; gx += 60) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, height);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < height; gy += 60) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(width, gy);
-          ctx.stroke();
-        }
-
-        // Draw animated route polyline
-        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
-        if (count >= 2) {
-          ctx.save();
-          ctx.strokeStyle = "#00E5FF";
-          ctx.lineWidth = 8;
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
-          ctx.shadowBlur = 16;
-          ctx.beginPath();
-          const p0 = project(pts[0].lat, pts[0].lng);
-          ctx.moveTo(p0.x, p0.y);
-          for (let i = 1; i < count; i++) {
-            const pi = project(pts[i].lat, pts[i].lng);
-            ctx.lineTo(pi.x, pi.y);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Start marker (green)
-        const startPt = project(pts[0].lat, pts[0].lng);
-        ctx.fillStyle = "#10b981";
-        ctx.beginPath();
-        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Current / Leading moving head dot (red with crisp white border & glow)
-        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
-        ctx.save();
-        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
-        ctx.shadowBlur = 14;
-        ctx.fillStyle = "#ef4444";
-        ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.restore();
-
-        // Top-left bold color-coded stats overlay (button-free)
-        ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.92)";
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = "#ef4444";
-        ctx.font = "900 64px sans-serif";
-        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
-
-        ctx.font = "800 28px sans-serif";
-        ctx.fillStyle = "#22c55e";
-        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
-        ctx.fillStyle = "#facc15";
-        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
-        ctx.fillStyle = "#38bdf8";
-        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
-        ctx.fillStyle = "#fb923c";
-        ctx.fillText(`Kcal: ${calories}`, 44, 282);
-        ctx.restore();
-
-        await new Promise((r) => setTimeout(r, 33));
-      }
-
-      recorder.stop();
-      const blob = await donePromise;
-      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
-      const fileName = `run-${dateTag}.${ext}`;
-      const file = new File([blob], fileName, { type: mimeType });
-
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.canShare &&
-        navigator.canShare({ files: [file] })
-      ) {
-        try {
-          await navigator.share({ files: [file], title: run.title || "Ground Run" });
-          return;
-        } catch {
-          // Fallback to direct download
-        }
-      }
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      await handleShare();
-    } finally {
-      setExportingVideo(false);
-    }
-  };
-
-  return () => clearTimeout(hideTimer);
-  }, [replayOpen, showControls, replayIndex, isPlaying]);
 
   const stepReplay = (deltaPercent: number) => {
     if (routePoints.length <= 1) return;
@@ -641,7 +285,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       });
 
       recorder.start();
-      const totalFrames = 120; // ~4s at 30fps
+      const totalFrames = 105; // ~3.5s at 30fps
 
       for (let frame = 1; frame <= totalFrames; frame++) {
         // Dark satellite-style background
@@ -706,23 +350,36 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         ctx.stroke();
         ctx.restore();
 
-        // Top-left bold color-coded stats overlay (button-free)
+        // Top-left frosted white glass card + bold color-coded stats overlay (button-free)
         ctx.save();
+        const cardX = 28;
+        const cardY = 36;
+        const cardW = 430;
+        const cardH = 264;
+        const cardR = 24;
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, cardR);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+        ctx.stroke();
+
         ctx.shadowColor = "rgba(0,0,0,0.92)";
         ctx.shadowBlur = 12;
         ctx.fillStyle = "#ef4444";
-        ctx.font = "900 64px sans-serif";
-        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
+        ctx.font = "900 60px sans-serif";
+        ctx.fillText(formatDistance(run.distance_meters), 48, 104);
 
-        ctx.font = "800 28px sans-serif";
+        ctx.font = "800 26px sans-serif";
         ctx.fillStyle = "#22c55e";
-        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 48, 154);
         ctx.fillStyle = "#facc15";
-        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 48, 194);
         ctx.fillStyle = "#38bdf8";
-        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 48, 234);
         ctx.fillStyle = "#fb923c";
-        ctx.fillText(`Kcal: ${calories}`, 44, 282);
+        ctx.fillText(`Kcal: ${calories}`, 48, 274);
         ctx.restore();
 
         await new Promise((r) => setTimeout(r, 33));
@@ -917,185 +574,6 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 slowestSec
               );
 
-              const handleExportVideo = async () => {
-    if (exportingVideo) return;
-    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
-      await handleShare();
-      return;
-    }
-
-    setExportingVideo(true);
-    try {
-      const width = 720;
-      const height = 1280;
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        await handleShare();
-        return;
-      }
-
-      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
-        ? "video/mp4"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, { mimeType });
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-
-      const donePromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-      });
-
-      // Precompute route projection into canvas
-      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
-      const lats = pts.map((p) => p.lat);
-      const lngs = pts.map((p) => p.lng);
-      const minLat = Math.min(...lats);
-      const maxLat = Math.max(...lats);
-      const minLng = Math.min(...lngs);
-      const maxLng = Math.max(...lngs);
-      const pad = 120;
-      const drawW = width - pad * 2;
-      const drawH = height - 420;
-      const latSpan = Math.max(maxLat - minLat, 0.0005);
-      const lngSpan = Math.max(maxLng - minLng, 0.0005);
-
-      const project = (lat: number, lng: number) => ({
-        x: pad + ((lng - minLng) / lngSpan) * drawW,
-        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
-      });
-
-      recorder.start();
-      const totalFrames = 120; // ~4s at 30fps
-
-      for (let frame = 1; frame <= totalFrames; frame++) {
-        // Dark satellite-style background
-        ctx.fillStyle = "#070b14";
-        ctx.fillRect(0, 0, width, height);
-
-        // Subtle terrain grid
-        ctx.strokeStyle = "rgba(255,255,255,0.05)";
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < width; gx += 60) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, height);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < height; gy += 60) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(width, gy);
-          ctx.stroke();
-        }
-
-        // Draw animated route polyline
-        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
-        if (count >= 2) {
-          ctx.save();
-          ctx.strokeStyle = "#00E5FF";
-          ctx.lineWidth = 8;
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
-          ctx.shadowBlur = 16;
-          ctx.beginPath();
-          const p0 = project(pts[0].lat, pts[0].lng);
-          ctx.moveTo(p0.x, p0.y);
-          for (let i = 1; i < count; i++) {
-            const pi = project(pts[i].lat, pts[i].lng);
-            ctx.lineTo(pi.x, pi.y);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Start marker (green)
-        const startPt = project(pts[0].lat, pts[0].lng);
-        ctx.fillStyle = "#10b981";
-        ctx.beginPath();
-        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Current / Leading moving head dot (red with crisp white border & glow)
-        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
-        ctx.save();
-        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
-        ctx.shadowBlur = 14;
-        ctx.fillStyle = "#ef4444";
-        ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.restore();
-
-        // Top-left bold color-coded stats overlay (button-free)
-        ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.92)";
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = "#ef4444";
-        ctx.font = "900 64px sans-serif";
-        ctx.fillText(formatDistance(run.distance_meters), 44, 108);
-
-        ctx.font = "800 28px sans-serif";
-        ctx.fillStyle = "#22c55e";
-        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
-        ctx.fillStyle = "#facc15";
-        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
-        ctx.fillStyle = "#38bdf8";
-        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
-        ctx.fillStyle = "#fb923c";
-        ctx.fillText(`Kcal: ${calories}`, 44, 282);
-        ctx.restore();
-
-        await new Promise((r) => setTimeout(r, 33));
-      }
-
-      recorder.stop();
-      const blob = await donePromise;
-      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
-      const fileName = `run-${dateTag}.${ext}`;
-      const file = new File([blob], fileName, { type: mimeType });
-
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.canShare &&
-        navigator.canShare({ files: [file] })
-      ) {
-        try {
-          await navigator.share({ files: [file], title: run.title || "Ground Run" });
-          return;
-        } catch {
-          // Fallback to direct download
-        }
-      }
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      await handleShare();
-    } finally {
-      setExportingVideo(false);
-    }
-  };
-
   return (
                 <div
                   key={`${split.segmentLabel}-${idx}`}
@@ -1157,7 +635,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 <ArrowLeft className="w-5 h-5" />
               </button>
 
-              <div className="space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+              <div className="bg-white/20 backdrop-blur-md border border-white/35 rounded-2xl px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.35)] space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
                 <div className="text-4xl font-black tracking-tight text-red-500">
                   {formatDistance(run.distance_meters)}
                 </div>
