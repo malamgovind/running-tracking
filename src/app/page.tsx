@@ -159,8 +159,9 @@ export default function DashboardPage() {
   const splitsRef = useRef<RunSplit[]>([]);
   const lastSplitMetersRef = useRef(0);
   const lastSplitTimeRef = useRef(0);
-  const speedSamplesRef = useRef<number[]>([]);
-  const consecutiveMovingSamplesRef = useRef(0);
+  const windowPointsRef = useRef<{ lat: number; lng: number; timestamp: number }[]>([]);
+  const sustainedCountRef = useRef(0);
+  const lastMovementTsRef = useRef(0);
   const lastFilteredCoordRef = useRef<{ lat: number; lng: number; timestamp: number } | null>(null);
   const [smoothedCurrentSpeedMPerMin, setSmoothedCurrentSpeedMPerMin] = useState(0);
   const [smoothedMaxSpeedMPerMin, setSmoothedMaxSpeedMPerMin] = useState(0);
@@ -266,16 +267,27 @@ export default function DashboardPage() {
     const handlePosition = (position: GeolocationPosition) => {
       setLocationStatus("active");
 
-      // Ignore noisy GPS readings where accuracy > 25m
-      if (position.coords.accuracy > 25) {
+      // Ignore noisy GPS readings where accuracy > 20m
+      if (position.coords.accuracy > 20) {
         return;
       }
 
       const result = gpsEngineRef.current.processPosition(position);
-      const loc = {
-        lat: result.rawLocation.lat,
-        lng: result.rawLocation.lng,
-      };
+      const rawLat = result.rawLocation.lat;
+      const rawLng = result.rawLocation.lng;
+      const nowTs = position.timestamp || Date.now();
+
+      // Light coordinate low-pass filter (alpha = 0.65)
+      const alpha = 0.65;
+      const prevCoord = lastFilteredCoordRef.current;
+      const filteredLat = prevCoord
+        ? prevCoord.lat + alpha * (rawLat - prevCoord.lat)
+        : rawLat;
+      const filteredLng = prevCoord
+        ? prevCoord.lng + alpha * (rawLng - prevCoord.lng)
+        : rawLng;
+
+      const loc = { lat: filteredLat, lng: filteredLng };
       setCurrentLocation(loc);
       try {
         sessionStorage.setItem(
@@ -286,38 +298,59 @@ export default function DashboardPage() {
         // Ignore sessionStorage errors
       }
 
-      const nowTs = position.timestamp || Date.now();
-      const prevCoord = lastFilteredCoordRef.current;
-      let instantSpeedMPerMin = 0;
-
-      if (prevCoord) {
-        const dtSec = Math.max(0.5, (nowTs - prevCoord.timestamp) / 1000);
-        const stepDist = haversineMeters(prevCoord.lat, prevCoord.lng, loc.lat, loc.lng);
-        const speedMps = stepDist / dtSec;
-
-        if (stepDist >= 3.0 && speedMps >= 0.4 && speedMps <= 9.5) {
-          instantSpeedMPerMin = speedMps * 60;
-          consecutiveMovingSamplesRef.current += 1;
-          lastFilteredCoordRef.current = { lat: loc.lat, lng: loc.lng, timestamp: nowTs };
-        } else {
-          consecutiveMovingSamplesRef.current = 0;
-          if (stepDist >= 3.0) {
-            lastFilteredCoordRef.current = { lat: loc.lat, lng: loc.lng, timestamp: nowTs };
-          }
-        }
+      if (!prevCoord) {
+        lastFilteredCoordRef.current = { lat: filteredLat, lng: filteredLng, timestamp: nowTs };
+        windowPointsRef.current = [{ lat: filteredLat, lng: filteredLng, timestamp: nowTs }];
+        lastMovementTsRef.current = nowTs;
+        setSmoothedCurrentSpeedMPerMin(0);
       } else {
-        lastFilteredCoordRef.current = { lat: loc.lat, lng: loc.lng, timestamp: nowTs };
-      }
+        const stepDist = haversineMeters(prevCoord.lat, prevCoord.lng, filteredLat, filteredLng);
 
-      speedSamplesRef.current = [...speedSamplesRef.current.slice(-2), instantSpeedMPerMin];
-      const rollingAvg =
-        speedSamplesRef.current.reduce((sum, v) => sum + v, 0) /
-        speedSamplesRef.current.length;
-      setSmoothedCurrentSpeedMPerMin(rollingAvg);
+        if (stepDist >= 2.5) {
+          lastFilteredCoordRef.current = { lat: filteredLat, lng: filteredLng, timestamp: nowTs };
+          lastMovementTsRef.current = nowTs;
 
-      if (consecutiveMovingSamplesRef.current >= 2 && rollingAvg > smoothedMaxSpeedRef.current) {
-        smoothedMaxSpeedRef.current = rollingAvg;
-        setSmoothedMaxSpeedMPerMin(rollingAvg);
+          // 5-second sliding window of accepted points
+          const cutoff = nowTs - 5000;
+          const nextWindow = [
+            ...windowPointsRef.current.filter((p) => p.timestamp >= cutoff),
+            { lat: filteredLat, lng: filteredLng, timestamp: nowTs },
+          ];
+          windowPointsRef.current = nextWindow;
+
+          const windowSpanSec =
+            nextWindow.length >= 2
+              ? (nextWindow[nextWindow.length - 1].timestamp - nextWindow[0].timestamp) / 1000
+              : 0;
+
+          if (windowSpanSec >= 3.0) {
+            let windowDist = 0;
+            for (let i = 1; i < nextWindow.length; i++) {
+              windowDist += haversineMeters(
+                nextWindow[i - 1].lat,
+                nextWindow[i - 1].lng,
+                nextWindow[i].lat,
+                nextWindow[i].lng
+              );
+            }
+            const rawMps = windowDist / windowSpanSec;
+            const clampedMps = Math.min(7.5, Math.max(0, rawMps));
+            const speedMPerMin = clampedMps * 60;
+
+            setSmoothedCurrentSpeedMPerMin(speedMPerMin);
+            sustainedCountRef.current += 1;
+
+            if (sustainedCountRef.current >= 3 && speedMPerMin > smoothedMaxSpeedRef.current) {
+              smoothedMaxSpeedRef.current = speedMPerMin;
+              setSmoothedMaxSpeedMPerMin(speedMPerMin);
+            }
+          }
+        } else if (nowTs - lastMovementTsRef.current >= 4000) {
+          // Stationary deadzone: no valid movement in last 4s -> 0
+          sustainedCountRef.current = 0;
+          windowPointsRef.current = [];
+          setSmoothedCurrentSpeedMPerMin(0);
+        }
       }
 
       if (result.accepted && result.point) {
@@ -484,8 +517,9 @@ export default function DashboardPage() {
     splitsRef.current = [];
     lastSplitMetersRef.current = 0;
     lastSplitTimeRef.current = 0;
-    speedSamplesRef.current = [];
-    consecutiveMovingSamplesRef.current = 0;
+    windowPointsRef.current = [];
+    sustainedCountRef.current = 0;
+    lastMovementTsRef.current = 0;
     lastFilteredCoordRef.current = null;
     smoothedMaxSpeedRef.current = 0;
     setSmoothedCurrentSpeedMPerMin(0);
