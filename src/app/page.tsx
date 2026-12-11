@@ -44,7 +44,7 @@ import {
   saveUnsyncedRun,
   syncUnsyncedRuns,
 } from "@/lib/runSync";
-import { computeKilometerSplits } from "@/lib/splits";
+import { computeKilometerSplits, formatMPerMinToMinPerKm } from "@/lib/splits";
 import type { Profile, RoutePoint, RunRecord, RunSplit } from "@/types/run";
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -839,9 +839,9 @@ export default function DashboardPage() {
                 Current Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums mt-0.5">
-                {smoothedCurrentSpeedMPerMin.toFixed(1)}
+                {formatMPerMinToMinPerKm(smoothedCurrentSpeedMPerMin)}
                 <span className="text-[10px] font-normal text-emerald-200/80 ml-1">
-                  m/min
+                  min/km
                 </span>
               </div>
             </div>
@@ -851,9 +851,9 @@ export default function DashboardPage() {
                 Max Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-sky-400 tabular-nums mt-0.5">
-                {smoothedMaxSpeedMPerMin.toFixed(1)}
+                {formatMPerMinToMinPerKm(smoothedMaxSpeedMPerMin)}
                 <span className="text-[10px] font-normal text-sky-200/80 ml-1">
-                  m/min
+                  min/km
                 </span>
               </div>
             </div>
@@ -863,11 +863,13 @@ export default function DashboardPage() {
                 Avg Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
-                {diagnostics.totalDistanceMeters < 10
-                  ? "0.0"
-                  : ((diagnostics.avgSpeedKmh / 3.6) * 60).toFixed(1)}
+                {diagnostics.totalDistanceMeters < 10 || elapsedSeconds <= 0
+                  ? "--:--"
+                  : formatMPerMinToMinPerKm(
+                      diagnostics.totalDistanceMeters / (elapsedSeconds / 60)
+                    )}
                 <span className="text-[10px] font-normal text-violet-200/80 ml-1">
-                  m/min
+                  min/km
                 </span>
               </div>
             </div>

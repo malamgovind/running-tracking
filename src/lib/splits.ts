@@ -11,6 +11,19 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export function formatMPerMinToMinPerKm(mPerMin: number): string {
+  if (!Number.isFinite(mPerMin) || mPerMin <= 0.5) {
+    return "--:--";
+  }
+  const secPerKm = Math.round((1000 / mPerMin) * 60);
+  if (secPerKm <= 0 || secPerKm > 3599) {
+    return "--:--";
+  }
+  const mins = Math.floor(secPerKm / 60);
+  const secs = secPerKm % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
 export function formatSplitPace(durationSec: number, distanceKm: number): {
   paceFormatted: string;
   paceSecPerKm: number;
@@ -52,7 +65,7 @@ export function computeKilometerSplits(
     const { paceFormatted, paceSecPerKm } = formatSplitPace(safeDur, distKm);
     return [
       {
-        segmentLabel: `0 - ${Math.round(safeDist)} mtr`,
+        segmentLabel: `${Math.round(safeDist)} mtr`,
         distanceKm: Number(distKm.toFixed(3)),
         durationSec: safeDur,
         paceFormatted,
@@ -93,7 +106,7 @@ export function computeKilometerSplits(
         const { paceFormatted, paceSecPerKm } = formatSplitPace(segDurationSec, 1);
 
         splits.push({
-          segmentLabel: `${kmIdx}.0-${kmIdx + 1}.0 km`,
+          segmentLabel: `${kmIdx + 1} km`,
           distanceKm: 1,
           durationSec: segDurationSec,
           paceFormatted,
@@ -109,18 +122,16 @@ export function computeKilometerSplits(
 
     const effectiveTotalDist = Math.max(cumDist, safeDist);
     const completedMeters = splits.length * 1000;
-    const remMeters = effectiveTotalDist - completedMeters;
+    const remMeters = Math.round(effectiveTotalDist - completedMeters);
 
-    if (remMeters > 10) {
-      const startKm = (completedMeters / 1000).toFixed(1);
-      const endKm = (effectiveTotalDist / 1000).toFixed(2);
+    if (remMeters > 0) {
       const remKm = remMeters / 1000;
       const lastPointTime = validPoints[validPoints.length - 1].timestamp;
       const remDurSec = Math.max(1, Math.round((lastPointTime - lastMilestoneTime) / 1000));
       const { paceFormatted, paceSecPerKm } = formatSplitPace(remDurSec, remKm);
 
       splits.push({
-        segmentLabel: `${startKm}-${endKm} km`,
+        segmentLabel: `${remMeters} mtr`,
         distanceKm: Number(remKm.toFixed(2)),
         durationSec: remDurSec,
         paceFormatted,
@@ -142,7 +153,7 @@ export function computeKilometerSplits(
     const segDur = Math.max(1, Math.round(1000 * avgSecPerMeter));
     const { paceFormatted, paceSecPerKm } = formatSplitPace(segDur, 1);
     splits.push({
-      segmentLabel: `${i}.0-${i + 1}.0 km`,
+      segmentLabel: `${i + 1} km`,
       distanceKm: 1,
       durationSec: segDur,
       paceFormatted,
@@ -150,15 +161,13 @@ export function computeKilometerSplits(
     });
   }
 
-  const remMeters = safeDist - fullKmCount * 1000;
-  if (remMeters > 10) {
-    const startKm = `${fullKmCount}.0`;
-    const endKm = (safeDist / 1000).toFixed(2);
+  const remMeters = Math.round(safeDist - fullKmCount * 1000);
+  if (remMeters > 0) {
     const remKm = remMeters / 1000;
     const remDur = Math.max(1, Math.round(remMeters * avgSecPerMeter));
     const { paceFormatted, paceSecPerKm } = formatSplitPace(remDur, remKm);
     splits.push({
-      segmentLabel: `${startKm}-${endKm} km`,
+      segmentLabel: `${remMeters} mtr`,
       distanceKm: Number(remKm.toFixed(2)),
       durationSec: remDur,
       paceFormatted,

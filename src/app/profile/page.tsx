@@ -445,15 +445,6 @@ export default function ProfilePage() {
                             <span>
                               {run.avg_pace.replace(" min/km", "")} min/km
                             </span>
-                            <span>
-                              {run.distance_meters < 10 || run.duration_seconds <= 0
-                                ? "0.0"
-                                : (
-                                    run.distance_meters /
-                                    (run.duration_seconds / 60)
-                                  ).toFixed(1)}{" "}
-                              m/min
-                            </span>
                           </div>
                         </div>
                         <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />

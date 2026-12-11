@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { X, Share2, Check, Clock, Gauge, Zap, TrendingUp } from "lucide-react";
 import { formatDistance, formatDuration } from "@/lib/gpsEngine";
-import { computeKilometerSplits } from "@/lib/splits";
+import { computeKilometerSplits, formatMPerMinToMinPerKm } from "@/lib/splits";
 import type { RunRecord, RunSplit } from "@/types/run";
 
 const RunMap = dynamic(() => import("@/components/RunMap"), {
@@ -40,8 +40,8 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
   const {
     dateRangeLabel,
-    avgSpeedMPerMin,
-    maxSpeedMPerMin,
+    avgSpeedMinKm,
+    maxSpeedMinKm,
     splits,
     fastestSec,
     slowestSec,
@@ -63,11 +63,11 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       run.distance_meters < 10 || mins <= 0 ? 0 : run.distance_meters / mins;
     const maxMPerMin = (run.max_speed_kmh / 3.6) * 60;
 
-    const shortDistLabel = `0 - ${Math.round(run.distance_meters)} mtr`;
-
+    const hasLegacyLabels = run.splits?.some((s) => s.segmentLabel.includes(".0"));
     const resolvedSplits: RunSplit[] =
       run.splits &&
       run.splits.length > 0 &&
+      !hasLegacyLabels &&
       !(run.distance_meters >= 1000 && run.splits.length === 1)
         ? run.splits
         : computeKilometerSplits(
@@ -84,8 +84,8 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
     return {
       dateRangeLabel: `${dateStr} • ${fmtTime(startDate)} - ${fmtTime(endDate)}`,
-      avgSpeedMPerMin: avgMPerMin.toFixed(1),
-      maxSpeedMPerMin: maxMPerMin.toFixed(1),
+      avgSpeedMinKm: formatMPerMinToMinPerKm(avgMPerMin),
+      maxSpeedMinKm: formatMPerMinToMinPerKm(maxMPerMin),
       splits: resolvedSplits,
       fastestSec: fastest,
       slowestSec: slowest,
@@ -99,7 +99,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       `📏 Distance: ${formatDistance(run.distance_meters)}`,
       `⏱️ Moving Time: ${formatDuration(run.duration_seconds)}`,
       `⚡ Avg Pace: ${run.avg_pace}`,
-      `🚀 Avg Speed: ${avgSpeedMPerMin} m/min | Max Speed: ${maxSpeedMPerMin} m/min`,
+      `🚀 Avg Speed: ${avgSpeedMinKm} min/km | Max Speed: ${maxSpeedMinKm} min/km`,
     ].join("\n");
 
     if (typeof navigator !== "undefined" && navigator.share) {
@@ -222,7 +222,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 <span>Avg Speed</span>
               </div>
               <p className="text-lg font-bold text-white mt-1 tabular-nums">
-                {avgSpeedMPerMin} m/min
+                {avgSpeedMinKm} min/km
               </p>
             </div>
 
@@ -232,7 +232,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 <span>Max Speed</span>
               </div>
               <p className="text-lg font-bold text-white mt-1 tabular-nums">
-                {maxSpeedMPerMin} m/min
+                {maxSpeedMinKm} min/km
               </p>
             </div>
           </div>
@@ -274,7 +274,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                       {split.segmentLabel}
                     </span>
                     <span className="font-bold text-white tabular-nums">
-                      {split.paceFormatted} <span className="text-[10px] font-normal text-slate-400">/km</span>
+                      {formatDuration(split.durationSec)}
                     </span>
                   </div>
                   <div className="h-2.5 w-full rounded-full bg-white/5 overflow-hidden">
