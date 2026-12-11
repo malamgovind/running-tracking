@@ -109,6 +109,7 @@ export default function DashboardPage() {
   const [showMap, setShowMap] = useState(false);
   const [runMode, setRunMode] = useState<"5km" | "unlimited">("5km");
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [runToast, setRunToast] = useState<string | null>(null);
 
   useEffect(() => {
     setTodayFormatted(
@@ -188,6 +189,9 @@ export default function DashboardPage() {
   const speechQueueRef = useRef<string[]>([]);
   const isSpeakingRef = useRef(false);
   const voiceEnabledRef = useRef(true);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const oscillatorRef = useRef<OscillatorNode | null>(null);
+  const runToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     voiceEnabledRef.current = voiceEnabled;
@@ -577,31 +581,124 @@ export default function DashboardPage() {
     };
   }, [checkLocationPermission]);
 
-  // Screen Wake Lock helpers
-  const requestWakeLock = async () => {
+  // Screen Wake Lock & Silent Web Audio Keep-Alive helpers
+  const requestWakeLock = useCallback(async () => {
     try {
       if ("wakeLock" in navigator) {
         wakeLockRef.current = await navigator.wakeLock.request("screen");
         setWakeLockActive(true);
         wakeLockRef.current.addEventListener("release", () => {
+          wakeLockRef.current = null;
           setWakeLockActive(false);
         });
       }
     } catch {
       setWakeLockActive(false);
     }
-  };
+  }, []);
 
-  const releaseWakeLock = async () => {
+  const releaseWakeLock = useCallback(async () => {
     try {
       if (wakeLockRef.current) {
         await wakeLockRef.current.release();
         wakeLockRef.current = null;
       }
+    } catch {
+      // Ignore release errors
     } finally {
       setWakeLockActive(false);
     }
-  };
+  }, []);
+
+  const startSilentAudioKeepAlive = useCallback(() => {
+    try {
+      if (typeof window === "undefined") return;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 100;
+        gain.gain.value = 0.0001;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        audioCtxRef.current = ctx;
+        oscillatorRef.current = osc;
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        void audioCtxRef.current.resume();
+      }
+    } catch {
+      // Ignore Web Audio initialization errors
+    }
+  }, []);
+
+  const stopSilentAudioKeepAlive = useCallback(() => {
+    try {
+      if (oscillatorRef.current) {
+        oscillatorRef.current.stop();
+        oscillatorRef.current.disconnect();
+        oscillatorRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close();
+        audioCtxRef.current = null;
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }, []);
+
+  // Active-run Wake Lock re-acquire + Accidental Back / Tab Close / Refresh Guard
+  useEffect(() => {
+    if (runState !== "running") return;
+
+    void requestWakeLock();
+    window.history.pushState({ activeRun: true }, "");
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !wakeLockRef.current) {
+        void requestWakeLock();
+      }
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    const onPopState = () => {
+      window.history.pushState({ activeRun: true }, "");
+      setRunToast("Run in progress — tap STOP & SAVE to finish");
+      if (runToastTimerRef.current) clearTimeout(runToastTimerRef.current);
+      runToastTimerRef.current = setTimeout(() => setRunToast(null), 3000);
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("popstate", onPopState);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [runState, requestWakeLock]);
+
+  useEffect(() => {
+    return () => {
+      void releaseWakeLock();
+      stopSilentAudioKeepAlive();
+      if (runToastTimerRef.current) clearTimeout(runToastTimerRef.current);
+    };
+  }, [releaseWakeLock, stopSilentAudioKeepAlive]);
 
   // Live Timer
   useEffect(() => {
@@ -718,6 +815,7 @@ export default function DashboardPage() {
     setRoutePoints([]);
     setRunState("countdown");
     setCountdownValue(5);
+    startSilentAudioKeepAlive();
     await requestWakeLock();
 
     let count = 5;
@@ -739,6 +837,8 @@ export default function DashboardPage() {
   const handleStopAndSave = () => {
     gpsEngineRef.current.setRecording(false);
     void releaseWakeLock();
+    stopSilentAudioKeepAlive();
+    setRunToast(null);
 
     const finalPoints = gpsEngineRef.current.getPoints();
     const finalDiag = gpsEngineRef.current.getDiagnostics(elapsedRef.current);
@@ -1140,6 +1240,13 @@ export default function DashboardPage() {
           </div>
         </section>
       </main>
+
+      {/* Non-blocking Active Run Back Guard Toast */}
+      {runToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 py-2 rounded-full bg-slate-950/90 border border-amber-400/50 text-amber-300 text-xs font-bold shadow-xl whitespace-nowrap">
+          {runToast}
+        </div>
+      )}
 
       {/* 5-Second Countdown Full-Screen Glass Overlay */}
       {runState === "countdown" && (
