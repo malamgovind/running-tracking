@@ -39,6 +39,11 @@ import {
   sanitizeName,
   sanitizeRoutePoints,
 } from "@/lib/sanitize";
+import {
+  insertRunColumnSafe,
+  saveUnsyncedRun,
+  syncUnsyncedRuns,
+} from "@/lib/runSync";
 import type { Profile, RoutePoint, RunRecord, RunSplit } from "@/types/run";
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -166,6 +171,8 @@ export default function DashboardPage() {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return;
+
+    void syncUnsyncedRuns(supabase, user.id);
 
     const metaName =
       (user.user_metadata?.full_name as string | undefined) || "";
@@ -585,53 +592,10 @@ export default function DashboardPage() {
           return;
         }
 
-        const basePayload = {
-          user_id: user.id,
-          title,
-          distance_meters: localRun.distance_meters,
-          duration_seconds: duration,
-          avg_pace: avgPace,
-          max_speed_kmh: localRun.max_speed_kmh,
-          route_coordinates: finalPoints,
-          gps_stats: gpsStats,
-        };
-
-        let saved = false;
-        try {
-          const { error } = await supabase
-            .from("runs")
-            .insert({
-              ...basePayload,
-              route_points: finalPoints,
-              splits: finalSplits,
-            });
-
-          if (!error) {
-            saved = true;
-          } else {
-            const { error: fallbackError } = await supabase
-              .from("runs")
-              .insert(basePayload);
-            if (!fallbackError) {
-              saved = true;
-            }
-          }
-        } catch {
-          // Fallback to localStorage below
-        }
-
+        const runToSave: RunRecord = { ...localRun, user_id: user.id };
+        const saved = await insertRunColumnSafe(supabase, user.id, runToSave);
         if (!saved) {
-          try {
-            const key = `ground_runner_runs_${user.id}`;
-            const existingRaw = localStorage.getItem(key);
-            const existing = existingRaw ? (JSON.parse(existingRaw) as RunRecord[]) : [];
-            localStorage.setItem(
-              key,
-              JSON.stringify([{ ...localRun, user_id: user.id }, ...existing])
-            );
-          } catch {
-            // Ignore localStorage quota errors
-          }
+          saveUnsyncedRun(user.id, runToSave);
         }
       } catch {
         setSaveError("Failed to save run. Please check your connection.");

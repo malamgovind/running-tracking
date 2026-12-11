@@ -23,6 +23,7 @@ const RunSummaryModal = dynamic(
   () => import("@/components/RunSummaryModal"),
   { ssr: false }
 );
+import { syncUnsyncedRuns } from "@/lib/runSync";
 import type { RunRecord } from "@/types/run";
 
 /**
@@ -83,6 +84,9 @@ export default function ProfilePage() {
       setUserId(user.id);
       setUserEmail(user.email || user.phone || "");
 
+      // Auto-sync any unsynced local runs to Supabase first
+      const remainingLocal = await syncUnsyncedRuns(supabase, user.id);
+
       let remoteRuns: RunRecord[] = [];
       try {
         const { data: runsData, error } = await supabase
@@ -92,23 +96,15 @@ export default function ProfilePage() {
           .order("created_at", { ascending: false });
         if (!error && runsData) {
           remoteRuns = runsData as RunRecord[];
+        } else if (error) {
+          console.error("[profile] Failed to fetch runs:", error);
         }
-      } catch {
-        // Fallback to localStorage below
-      }
-
-      let localRuns: RunRecord[] = [];
-      try {
-        const raw = localStorage.getItem(`ground_runner_runs_${user.id}`);
-        if (raw) {
-          localRuns = JSON.parse(raw) as RunRecord[];
-        }
-      } catch {
-        // Ignore localStorage errors
+      } catch (err) {
+        console.error("[profile] Unexpected error fetching runs:", err);
       }
 
       const mergedMap = new Map<string, RunRecord>();
-      for (const r of [...remoteRuns, ...localRuns]) {
+      for (const r of [...remoteRuns, ...remainingLocal]) {
         mergedMap.set(r.id, r);
       }
       const merged = Array.from(mergedMap.values()).sort(
