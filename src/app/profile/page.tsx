@@ -258,7 +258,11 @@ export default function ProfilePage() {
   }, [runs]);
 
   return (
-    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-[#060B19] text-white px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-8">
+    <div
+      className={`relative h-full w-full overflow-x-hidden bg-[#060B19] text-white px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-8 ${
+        selectedRun ? "overflow-hidden" : "overflow-y-auto"
+      }`}
+    >
       {/* Night-Theme Running Wallpaper Background */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -449,14 +453,14 @@ export default function ProfilePage() {
                               {timeStr}
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 mt-2.5">
-                            <span className="text-red-400 bg-red-500/12 border border-red-500/25 px-2.5 py-0.5 rounded-lg font-extrabold text-xs sm:text-sm">
+                          <div className="flex flex-wrap items-center gap-3.5 sm:gap-5 mt-3">
+                            <span className="text-cyan-300 bg-cyan-500/12 border border-cyan-500/30 rounded-xl text-sm sm:text-base font-extrabold px-3 py-1">
                               {formatDistance(run.distance_meters)}
                             </span>
-                            <span className="text-emerald-400 bg-emerald-500/12 border border-emerald-500/25 px-2.5 py-0.5 rounded-lg font-extrabold text-xs sm:text-sm">
+                            <span className="text-emerald-400 bg-emerald-500/12 border border-emerald-500/30 rounded-xl text-sm sm:text-base font-extrabold px-3 py-1">
                               {formatDuration(run.duration_seconds)}
                             </span>
-                            <span className="text-amber-300 bg-amber-500/12 border border-amber-500/25 px-2.5 py-0.5 rounded-lg font-extrabold text-xs sm:text-sm">
+                            <span className="text-amber-300 bg-amber-500/12 border border-amber-500/30 rounded-xl text-sm sm:text-base font-extrabold px-3 py-1">
                               {run.avg_pace.replace(" min/km", "")} min/km
                             </span>
                           </div>

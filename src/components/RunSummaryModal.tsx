@@ -457,7 +457,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
   return (
     <div
-      className="absolute inset-0 z-50 bg-[#070b14] text-white overflow-y-auto h-full flex flex-col"
+      className="absolute inset-0 z-50 h-full w-full bg-[#070b14] text-white overflow-y-auto flex flex-col"
       role="dialog"
       aria-modal="true"
       aria-label="Run Summary"
@@ -510,7 +510,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       )}
 
       {/* Main Content */}
-      <div className="p-4 space-y-4 pb-8">
+      <div className="p-4 space-y-4 pb-10">
         {/* Hero Header: Spaced-out Labeled DISTANCE (Red) + TIME (Green) */}
         <div className="pt-1">
           <p className="text-xs font-medium text-slate-400">{dateRangeLabel}</p>
