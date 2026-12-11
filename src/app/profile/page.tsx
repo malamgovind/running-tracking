@@ -275,7 +275,11 @@ export default function ProfilePage() {
       />
       <div className="pointer-events-none fixed inset-0 z-0 bg-[#060B19]/78 backdrop-blur-[2px]" />
 
-      <div className="relative z-10 max-w-2xl mx-auto space-y-6">
+      <div
+        className={`relative z-10 max-w-2xl mx-auto space-y-6 ${
+          selectedRun ? "hidden" : ""
+        }`}
+      >
         {/* Top Navigation */}
         <div className="flex items-center justify-between">
           <Link

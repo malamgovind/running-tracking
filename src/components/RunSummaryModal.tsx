@@ -457,11 +457,12 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
   return (
     <div
-      className="absolute inset-0 z-50 h-full w-full bg-[#070b14] text-white overflow-y-auto flex flex-col"
+      className="fixed inset-0 z-50 h-[100dvh] min-h-[100dvh] w-full bg-[#070b14] flex justify-center overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Run Summary"
     >
+      <div className="w-full max-w-[430px] h-full bg-[#070b14] text-white overflow-y-auto flex flex-col pb-12">
       {/* Top Bar */}
       <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 bg-[#070b14]/90 backdrop-blur-md border-b border-white/10">
         <button
@@ -788,6 +789,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
