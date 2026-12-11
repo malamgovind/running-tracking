@@ -14,6 +14,14 @@ export interface GpsStats {
   avgAccuracyMeters: number;
 }
 
+export interface RunSplit {
+  segmentLabel: string;
+  distanceKm: number;
+  durationSec: number;
+  paceFormatted: string;
+  paceSecPerKm: number;
+}
+
 export interface RunRecord {
   id: string;
   user_id: string;
@@ -23,6 +31,8 @@ export interface RunRecord {
   avg_pace: string;
   max_speed_kmh: number;
   route_coordinates: RoutePoint[];
+  route_points?: RoutePoint[];
+  splits?: RunSplit[];
   gps_stats: GpsStats;
   created_at: string;
 }

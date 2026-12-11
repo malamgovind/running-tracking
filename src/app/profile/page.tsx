@@ -19,8 +19,8 @@ import { createClient } from "@/lib/supabase/client";
 import { formatDistance, formatDuration } from "@/lib/gpsEngine";
 import { sanitizeAvatarUrl, sanitizeName } from "@/lib/sanitize";
 
-const RoutePreviewModal = dynamic(
-  () => import("@/components/RoutePreviewModal"),
+const RunSummaryModal = dynamic(
+  () => import("@/components/RunSummaryModal"),
   { ssr: false }
 );
 import type { RunRecord } from "@/types/run";
@@ -472,12 +472,11 @@ export default function ProfilePage() {
         </div>
       </div>
 
-      {/* Start-to-Stop Route Preview Modal */}
+      {/* Post-Run Summary & Split Pace Modal */}
       {selectedRun && (
-        <RoutePreviewModal
+        <RunSummaryModal
           run={selectedRun}
           onClose={() => setSelectedRun(null)}
-          onDelete={handleDeleteRun}
         />
       )}
     </div>

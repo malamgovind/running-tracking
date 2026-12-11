@@ -23,8 +23,8 @@ const RunMap = dynamic(() => import("@/components/RunMap"), {
   ),
 });
 
-const RoutePreviewModal = dynamic(
-  () => import("@/components/RoutePreviewModal"),
+const RunSummaryModal = dynamic(
+  () => import("@/components/RunSummaryModal"),
   { ssr: false }
 );
 import {
@@ -39,7 +39,23 @@ import {
   sanitizeName,
   sanitizeRoutePoints,
 } from "@/lib/sanitize";
-import type { Profile, RoutePoint, RunRecord } from "@/types/run";
+import type { Profile, RoutePoint, RunRecord, RunSplit } from "@/types/run";
+
+function formatSplitPace(durationSec: number, distanceKm: number): {
+  paceFormatted: string;
+  paceSecPerKm: number;
+} {
+  if (distanceKm <= 0 || durationSec <= 0) {
+    return { paceFormatted: "--:--", paceSecPerKm: 0 };
+  }
+  const paceSecPerKm = Math.round(durationSec / distanceKm);
+  const mins = Math.floor(paceSecPerKm / 60);
+  const secs = paceSecPerKm % 60;
+  return {
+    paceFormatted: `${mins}:${secs.toString().padStart(2, "0")}`,
+    paceSecPerKm,
+  };
+}
 
 type RunState = "idle" | "countdown" | "running" | "paused";
 type LocationStatus = "checking" | "active" | "denied" | "unavailable";
@@ -123,6 +139,9 @@ export default function DashboardPage() {
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const elapsedRef = useRef(0);
+  const splitsRef = useRef<RunSplit[]>([]);
+  const lastSplitMetersRef = useRef(0);
+  const lastSplitTimeRef = useRef(0);
   const stopConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Fetch user profile for top-right avatar/initials & sync on focus
@@ -241,7 +260,25 @@ export default function DashboardPage() {
         setRoutePoints(gpsEngineRef.current.getPoints());
       }
 
-      setDiagnostics(gpsEngineRef.current.getDiagnostics(elapsedRef.current));
+      const nextDiag = gpsEngineRef.current.getDiagnostics(elapsedRef.current);
+      setDiagnostics(nextDiag);
+
+      // Record completed 1 km splits while running
+      const completedKmCount = Math.floor(nextDiag.totalDistanceMeters / 1000);
+      while (splitsRef.current.length < completedKmCount) {
+        const kmIndex = splitsRef.current.length;
+        const segmentDuration = Math.max(1, elapsedRef.current - lastSplitTimeRef.current);
+        const { paceFormatted, paceSecPerKm } = formatSplitPace(segmentDuration, 1);
+        splitsRef.current.push({
+          segmentLabel: `${kmIndex}.0-${kmIndex + 1}.0 km`,
+          distanceKm: 1,
+          durationSec: segmentDuration,
+          paceFormatted,
+          paceSecPerKm,
+        });
+        lastSplitMetersRef.current = (kmIndex + 1) * 1000;
+        lastSplitTimeRef.current = elapsedRef.current;
+      }
     };
 
     navigator.geolocation.getCurrentPosition(
@@ -338,7 +375,25 @@ export default function DashboardPage() {
     const interval = setInterval(() => {
       elapsedRef.current += 1;
       setElapsedSeconds(elapsedRef.current);
-      setDiagnostics(gpsEngineRef.current.getDiagnostics(elapsedRef.current));
+      const nextDiag = gpsEngineRef.current.getDiagnostics(elapsedRef.current);
+      setDiagnostics(nextDiag);
+
+      // Record completed 1 km splits while running
+      const completedKmCount = Math.floor(nextDiag.totalDistanceMeters / 1000);
+      while (splitsRef.current.length < completedKmCount) {
+        const kmIndex = splitsRef.current.length;
+        const segmentDuration = Math.max(1, elapsedRef.current - lastSplitTimeRef.current);
+        const { paceFormatted, paceSecPerKm } = formatSplitPace(segmentDuration, 1);
+        splitsRef.current.push({
+          segmentLabel: `${kmIndex}.0-${kmIndex + 1}.0 km`,
+          distanceKm: 1,
+          durationSec: segmentDuration,
+          paceFormatted,
+          paceSecPerKm,
+        });
+        lastSplitMetersRef.current = (kmIndex + 1) * 1000;
+        lastSplitTimeRef.current = elapsedRef.current;
+      }
     }, 1000);
     return () => clearInterval(interval);
   }, [runState]);
@@ -362,6 +417,9 @@ export default function DashboardPage() {
     setSaveError(null);
     gpsEngineRef.current.reset();
     elapsedRef.current = 0;
+    splitsRef.current = [];
+    lastSplitMetersRef.current = 0;
+    lastSplitTimeRef.current = 0;
     setElapsedSeconds(0);
     setRoutePoints([]);
     setRunState("countdown");
@@ -446,6 +504,23 @@ export default function DashboardPage() {
       const safeDuration = Math.max(0, Math.min(Math.floor(duration), 86400 * 7));
       const safeMaxSpeed = Math.max(0, Math.min(finalDiag.maxSpeedKmh, 50));
 
+      const finalSplits: RunSplit[] = [...splitsRef.current];
+      const remainingMeters = safeDistance - lastSplitMetersRef.current;
+      if (remainingMeters > 10) {
+        const startKm = (lastSplitMetersRef.current / 1000).toFixed(1);
+        const endKm = (safeDistance / 1000).toFixed(2);
+        const remKm = remainingMeters / 1000;
+        const remDuration = Math.max(1, safeDuration - lastSplitTimeRef.current);
+        const { paceFormatted, paceSecPerKm } = formatSplitPace(remDuration, remKm);
+        finalSplits.push({
+          segmentLabel: `${startKm}-${endKm} km`,
+          distanceKm: Number(remKm.toFixed(2)),
+          durationSec: remDuration,
+          paceFormatted,
+          paceSecPerKm,
+        });
+      }
+
       const localRun: RunRecord = {
         id: `local-${Date.now()}`,
         user_id: user.id,
@@ -455,29 +530,54 @@ export default function DashboardPage() {
         avg_pace: avgPace,
         max_speed_kmh: Number(safeMaxSpeed.toFixed(2)),
         route_coordinates: safePoints,
+        route_points: safePoints,
+        splits: finalSplits,
         gps_stats: gpsStats,
         created_at: now.toISOString(),
       };
 
       let savedRun: RunRecord | null = null;
       try {
+        const basePayload = {
+          user_id: user.id,
+          title,
+          distance_meters: localRun.distance_meters,
+          duration_seconds: duration,
+          avg_pace: avgPace,
+          max_speed_kmh: localRun.max_speed_kmh,
+          route_coordinates: finalPoints,
+          gps_stats: gpsStats,
+        };
+
         const { data: inserted, error } = await supabase
           .from("runs")
           .insert({
-            user_id: user.id,
-            title,
-            distance_meters: localRun.distance_meters,
-            duration_seconds: duration,
-            avg_pace: avgPace,
-            max_speed_kmh: localRun.max_speed_kmh,
-            route_coordinates: finalPoints,
-            gps_stats: gpsStats,
+            ...basePayload,
+            route_points: finalPoints,
+            splits: finalSplits,
           })
           .select()
           .single();
 
         if (!error && inserted) {
-          savedRun = inserted as RunRecord;
+          savedRun = {
+            ...(inserted as RunRecord),
+            splits: (inserted as RunRecord).splits ?? finalSplits,
+          };
+        } else {
+          // Graceful fallback if splits / route_points columns don't exist yet
+          const { data: fallbackInserted, error: fallbackError } = await supabase
+            .from("runs")
+            .insert(basePayload)
+            .select()
+            .single();
+
+          if (!fallbackError && fallbackInserted) {
+            savedRun = {
+              ...(fallbackInserted as RunRecord),
+              splits: finalSplits,
+            };
+          }
         }
       } catch {
         // Fallback to localStorage below
@@ -817,7 +917,7 @@ export default function DashboardPage() {
 
       {/* Immediate Post-Run Route Preview Modal */}
       {previewRun && (
-        <RoutePreviewModal
+        <RunSummaryModal
           run={previewRun}
           onClose={() => setPreviewRun(null)}
         />
