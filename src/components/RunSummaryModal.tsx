@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   X,
@@ -55,7 +55,8 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
   const [isPlaying, setIsPlaying] = useState(true);
   const [replayIndex, setReplayIndex] = useState(0);
   const [showControls, setShowControls] = useState(false);
-  const [exportingVideo, setExportingVideo] = useState(false);
+  const [sharingImage, setSharingImage] = useState(false);
+  const mapWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const routePoints = useMemo(
     () =>
@@ -194,8 +195,11 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
   }, [run, routePoints]);
 
   const handleShare = async () => {
+    if (sharingImage) return;
+    setSharingImage(true);
+
     const summaryText = [
-      `🏃 Ground Runner Summary`,
+      `🏃 MG Running Tracking — Run Summary`,
       `📅 ${dateRangeLabel}`,
       `📏 Distance: ${formatDistance(run.distance_meters)}`,
       `⏱️ Moving Time: ${formatDuration(run.duration_seconds)}`,
@@ -204,218 +208,243 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
       `🔥 Calories: ${calories} kcal`,
     ].join("\n");
 
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share({
-          title: run.title || "Ground Runner Summary",
-          text: summaryText,
-        });
-        return;
-      } catch {
-        // User cancelled or share failed; fall back to clipboard
-      }
-    }
-
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(summaryText);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } catch {
-        // Ignore clipboard errors
-      }
-    }
-  };
-
-  const handleExportVideo = async () => {
-    if (exportingVideo) return;
-    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
-      await handleShare();
-      return;
-    }
-
-    setExportingVideo(true);
     try {
-      const width = 720;
-      const height = 1280;
+      const width = 1080;
+      const splitRowH = 54;
+      const splitsCardH = 110 + splits.length * splitRowH;
+      const height = 1060 + splitsCardH;
+
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext("2d");
+
       if (!ctx) {
-        await handleShare();
-        return;
+        throw new Error("Canvas context unavailable");
       }
 
-      const mimeType = MediaRecorder.isTypeSupported("video/mp4")
-        ? "video/mp4"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+      // Background
+      ctx.fillStyle = "#070b14";
+      ctx.fillRect(0, 0, width, height);
 
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, { mimeType });
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
+      // 1. Header & Branding
+      ctx.fillStyle = "#10b981";
+      ctx.font = "800 26px sans-serif";
+      ctx.fillText("MG RUNNING TRACKING", 56, 72);
 
-      const donePromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-      });
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "600 24px sans-serif";
+      ctx.fillText(dateRangeLabel, 56, 112);
 
-      // Precompute route projection into canvas
-      const pts = routePoints.length > 0 ? routePoints : [{ lat: 0, lng: 0, timestamp: 0, accuracy: 5, speedKmh: 0 }];
-      const lats = pts.map((p) => p.lat);
-      const lngs = pts.map((p) => p.lng);
-      const minLat = Math.min(...lats);
-      const maxLat = Math.max(...lats);
-      const minLng = Math.min(...lngs);
-      const maxLng = Math.max(...lngs);
-      const pad = 120;
-      const drawW = width - pad * 2;
-      const drawH = height - 420;
-      const latSpan = Math.max(maxLat - minLat, 0.0005);
-      const lngSpan = Math.max(maxLng - minLng, 0.0005);
+      // 2. Hero Distance (Red) & Time (Green)
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "700 20px sans-serif";
+      ctx.fillText("DISTANCE", 56, 174);
+      ctx.fillText("TIME", 560, 174);
 
-      const project = (lat: number, lng: number) => ({
-        x: pad + ((lng - minLng) / lngSpan) * drawW,
-        y: 340 + (1 - (lat - minLat) / latSpan) * drawH,
-      });
+      ctx.fillStyle = "#ef4444";
+      ctx.font = "900 68px sans-serif";
+      ctx.fillText(formatDistance(run.distance_meters), 56, 246);
 
-      recorder.start();
-      const totalFrames = 105; // ~3.5s at 30fps
+      ctx.fillStyle = "#34d399";
+      ctx.font = "900 68px sans-serif";
+      ctx.fillText(formatDuration(run.duration_seconds), 560, 246);
 
-      for (let frame = 1; frame <= totalFrames; frame++) {
-        // Dark satellite-style background
-        ctx.fillStyle = "#070b14";
-        ctx.fillRect(0, 0, width, height);
+      // 3. Satellite Route Map Snapshot
+      const mapX = 56;
+      const mapY = 290;
+      const mapW = width - 112;
+      const mapH = 400;
 
-        // Subtle terrain grid
-        ctx.strokeStyle = "rgba(255,255,255,0.05)";
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < width; gx += 60) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, height);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < height; gy += 60) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(width, gy);
-          ctx.stroke();
-        }
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(mapX, mapY, mapW, mapH, 28);
+      ctx.clip();
 
-        // Draw animated route polyline
-        const count = Math.max(1, Math.round((frame / totalFrames) * pts.length));
-        if (count >= 2) {
-          ctx.save();
+      const mapCanvas = mapWrapperRef.current?.querySelector(
+        "canvas.mapboxgl-canvas"
+      ) as HTMLCanvasElement | null;
+
+      if (mapCanvas && mapCanvas.width > 0 && mapCanvas.height > 0) {
+        ctx.drawImage(mapCanvas, mapX, mapY, mapW, mapH);
+      } else {
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(mapX, mapY, mapW, mapH);
+        const pts = routePoints;
+        if (pts.length >= 2) {
+          const lats = pts.map((p) => p.lat);
+          const lngs = pts.map((p) => p.lng);
+          const minLat = Math.min(...lats);
+          const maxLat = Math.max(...lats);
+          const minLng = Math.min(...lngs);
+          const maxLng = Math.max(...lngs);
+          const latSpan = Math.max(maxLat - minLat, 0.0005);
+          const lngSpan = Math.max(maxLng - minLng, 0.0005);
+          const proj = (lat: number, lng: number) => ({
+            x: mapX + 60 + ((lng - minLng) / lngSpan) * (mapW - 120),
+            y: mapY + 60 + (1 - (lat - minLat) / latSpan) * (mapH - 120),
+          });
           ctx.strokeStyle = "#00E5FF";
           ctx.lineWidth = 8;
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
-          ctx.shadowColor = "rgba(0, 229, 255, 0.7)";
-          ctx.shadowBlur = 16;
           ctx.beginPath();
-          const p0 = project(pts[0].lat, pts[0].lng);
+          const p0 = proj(pts[0].lat, pts[0].lng);
           ctx.moveTo(p0.x, p0.y);
-          for (let i = 1; i < count; i++) {
-            const pi = project(pts[i].lat, pts[i].lng);
+          for (let i = 1; i < pts.length; i++) {
+            const pi = proj(pts[i].lat, pts[i].lng);
             ctx.lineTo(pi.x, pi.y);
           }
           ctx.stroke();
-          ctx.restore();
         }
+      }
+      ctx.restore();
 
-        // Start marker (green)
-        const startPt = project(pts[0].lat, pts[0].lng);
-        ctx.fillStyle = "#10b981";
-        ctx.beginPath();
-        ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
-        ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(mapX, mapY, mapW, mapH, 28);
+      ctx.stroke();
 
-        // Current / Leading moving head dot (red with crisp white border & glow)
-        const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
-        ctx.save();
-        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
-        ctx.shadowBlur = 14;
-        ctx.fillStyle = "#ef4444";
-        ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.restore();
+      // 4. Training Data 2x2 Grid
+      const gridY = 720;
+      const cardW = (mapW - 24) / 2;
+      const cardH = 136;
+      const gridItems = [
+        { label: "Moving Time", value: formatDuration(run.duration_seconds), x: mapX, y: gridY },
+        { label: "Avg Pace", value: run.avg_pace, x: mapX + cardW + 24, y: gridY },
+        { label: "Avg Speed", value: `${avgSpeedKmh} km/h`, x: mapX, y: gridY + cardH + 20 },
+        { label: "Max Speed", value: `${maxSpeedKmh} km/h`, x: mapX + cardW + 24, y: gridY + cardH + 20 },
+      ];
 
-        // Top-left frosted white glass card + bold color-coded stats overlay (button-free)
-        ctx.save();
-        const cardX = 28;
-        const cardY = 36;
-        const cardW = 430;
-        const cardH = 264;
-        const cardR = 24;
+      for (const item of gridItems) {
+        ctx.fillStyle = "#0d1424";
         ctx.beginPath();
-        ctx.roundRect(cardX, cardY, cardW, cardH, cardR);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+        ctx.roundRect(item.x, item.y, cardW, cardH, 22);
         ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+        ctx.strokeStyle = "rgba(255,255,255,0.1)";
+        ctx.lineWidth = 2;
         ctx.stroke();
 
-        ctx.shadowColor = "rgba(0,0,0,0.92)";
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = "#ef4444";
-        ctx.font = "900 60px sans-serif";
-        ctx.fillText(formatDistance(run.distance_meters), 48, 104);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "600 22px sans-serif";
+        ctx.fillText(item.label, item.x + 28, item.y + 48);
 
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "800 38px sans-serif";
+        ctx.fillText(item.value, item.x + 28, item.y + 102);
+      }
+
+      // 5. Split Pace Breakdown Card
+      const splitY = gridY + cardH * 2 + 48;
+      ctx.fillStyle = "#0d1424";
+      ctx.beginPath();
+      ctx.roundRect(mapX, splitY, mapW, splitsCardH, 24);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.1)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "700 22px sans-serif";
+      ctx.fillText("SPLIT PACE (MIN/KM)", mapX + 28, splitY + 48);
+
+      const maxDur = Math.max(1, ...splits.map((s) => s.durationSec || 0));
+      splits.forEach((split, idx) => {
+        const rowY = splitY + 96 + idx * splitRowH;
+        ctx.fillStyle = "#e2e8f0";
         ctx.font = "800 26px sans-serif";
-        ctx.fillStyle = "#22c55e";
-        ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 48, 154);
-        ctx.fillStyle = "#facc15";
-        ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 48, 194);
-        ctx.fillStyle = "#38bdf8";
-        ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 48, 234);
-        ctx.fillStyle = "#fb923c";
-        ctx.fillText(`Kcal: ${calories}`, 48, 274);
-        ctx.restore();
+        ctx.fillText(split.segmentLabel, mapX + 28, rowY);
 
-        await new Promise((r) => setTimeout(r, 33));
+        const barX = mapX + 170;
+        const barMaxW = mapW - 330;
+        const barW = Math.max(
+          Math.round(barMaxW * 0.12),
+          Math.min(
+            Math.round(barMaxW * 0.96),
+            Math.round((split.durationSec / maxDur) * barMaxW * 0.96)
+          )
+        );
+
+        ctx.fillStyle = "rgba(255,255,255,0.06)";
+        ctx.beginPath();
+        ctx.roundRect(barX, rowY - 18, barMaxW, 18, 9);
+        ctx.fill();
+
+        const barColorHex =
+          slowestSec <= fastestSec
+            ? "#34d399"
+            : (split.paceSecPerKm - fastestSec) / (slowestSec - fastestSec) <= 0.33
+            ? "#34d399"
+            : (split.paceSecPerKm - fastestSec) / (slowestSec - fastestSec) <= 0.66
+            ? "#facc15"
+            : (split.paceSecPerKm - fastestSec) / (slowestSec - fastestSec) <= 0.85
+            ? "#f59e0b"
+            : "#f43f5e";
+
+        ctx.fillStyle = barColorHex;
+        ctx.beginPath();
+        ctx.roundRect(barX, rowY - 18, barW, 18, 9);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "800 26px sans-serif";
+        ctx.fillText(formatDuration(split.durationSec), mapX + mapW - 130, rowY);
+      });
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png")
+      );
+
+      if (blob) {
+        const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
+        const fileName = `run-summary-${dateTag}.png`;
+        const summaryPngFile = new File([blob], fileName, { type: "image/png" });
+
+        if (
+          typeof navigator !== "undefined" &&
+          navigator.canShare &&
+          navigator.canShare({ files: [summaryPngFile] })
+        ) {
+          try {
+            await navigator.share({
+              title: run.title || "MG Running Tracking Summary",
+              text: summaryText,
+              files: [summaryPngFile],
+            });
+            return;
+          } catch {
+            // Fall back to download + clipboard below
+          }
+        }
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
       }
 
-      recorder.stop();
-      const blob = await donePromise;
-      const dateTag = new Date(run.created_at).toISOString().slice(0, 10);
-      const fileName = `run-${dateTag}.${ext}`;
-      const file = new File([blob], fileName, { type: mimeType });
-
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.canShare &&
-        navigator.canShare({ files: [file] })
-      ) {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(summaryText);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
+    } catch {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
         try {
-          await navigator.share({ files: [file], title: run.title || "Ground Run" });
-          return;
+          await navigator.clipboard.writeText(summaryText);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
         } catch {
-          // Fallback to direct download
+          // Ignore clipboard errors
         }
       }
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      await handleShare();
     } finally {
-      setExportingVideo(false);
+      setSharingImage(false);
     }
   };
 
@@ -444,9 +473,15 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         <button
           type="button"
           onClick={handleShare}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-xs font-semibold active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
+          disabled={sharingImage}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-70 border border-emerald-400/40 text-emerald-300 text-xs font-semibold active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer"
         >
-          {copied ? (
+          {sharingImage ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Preparing image...
+            </>
+          ) : copied ? (
             <>
               <Check className="w-3.5 h-3.5" />
               Copied
@@ -489,7 +524,10 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         </div>
 
         {/* Route Map Preview with Play Button */}
-        <div className="relative h-48 w-full rounded-2xl overflow-hidden border border-white/15 bg-slate-900">
+        <div
+          ref={mapWrapperRef}
+          className="relative h-48 w-full rounded-2xl overflow-hidden border border-white/15 bg-slate-900"
+        >
           <RunMap
             routePoints={routePoints}
             showStopPin={true}
@@ -710,7 +748,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 </div>
 
                 <div
-                  className="absolute bottom-24 inset-x-6 z-20 flex items-center gap-3 bg-black/60 backdrop-blur-md rounded-full px-4 py-2 border border-white/15"
+                  className="absolute bottom-6 inset-x-6 z-20 flex items-center gap-3 bg-black/60 backdrop-blur-md rounded-full px-4 py-2 border border-white/15"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <span className="text-[11px] font-bold text-white tabular-nums">
@@ -733,36 +771,6 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 </div>
               </>
             )}
-
-            {/* Bottom Green SAVE & SHARE Pill Button */}
-            <div
-              className="absolute bottom-6 inset-x-6 z-10 flex justify-center"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={handleExportVideo}
-                disabled={exportingVideo}
-                className="w-full max-w-[280px] py-3.5 px-6 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-75 text-slate-950 font-extrabold text-sm tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.5)] active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer flex items-center justify-center gap-2"
-              >
-                {exportingVideo ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Generating clean video...
-                  </>
-                ) : copied ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    COPIED TO CLIPBOARD
-                  </>
-                ) : (
-                  <>
-                    <Share2 className="w-4 h-4" />
-                    SAVE &amp; SHARE
-                  </>
-                )}
-              </button>
-            </div>
           </div>
         </div>
       )}
