@@ -288,36 +288,39 @@ export default function ProfilePage() {
 
         {/* Profile Header Card */}
         {!isEditing ? (
-          <div className="rounded-3xl bg-slate-900/70 backdrop-blur-xl border border-white/15 shadow-2xl p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-              <div className="w-20 h-20 rounded-full bg-white/10 border-2 border-[#00E5FF]/50 overflow-hidden flex items-center justify-center text-xl font-bold text-[#00E5FF] shrink-0">
-                {avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={avatarUrl}
-                    alt="Profile avatar"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  (fullName || userEmail || "GR").slice(0, 2).toUpperCase()
-                )}
-              </div>
-              <div>
-                <h1 className="text-lg font-bold tracking-tight text-white">
+          <div className="rounded-3xl bg-slate-900/70 backdrop-blur-xl border border-white/15 shadow-2xl p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-2 mb-4">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0">
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 bg-clip-text text-transparent">
                   {fullName || "Ground Runner"}
                 </h1>
-                <p className="text-xs text-slate-400 mt-0.5">{userEmail}</p>
+                <span className="text-xs sm:text-sm font-medium text-slate-300 truncate">
+                  {userEmail}
+                </span>
               </div>
+
+              <button
+                type="button"
+                onClick={handleStartEditing}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl bg-white/10 border border-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:border-amber-400/50 hover:bg-white/15 transition"
+              >
+                <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                Edit Profile
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleStartEditing}
-              className="inline-flex items-center gap-2 rounded-2xl bg-white/10 border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:border-[#00E5FF] hover:bg-white/15 transition"
-            >
-              <Pencil className="w-3.5 h-3.5 text-[#00E5FF]" />
-              Edit Profile
-            </button>
+            <div className="w-full aspect-square max-h-[280px] mx-auto rounded-2xl overflow-hidden border-2 border-amber-400/40 shadow-[0_12px_32px_rgba(0,0,0,0.6)] bg-white/10 flex items-center justify-center text-4xl font-black text-amber-400">
+              {avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={avatarUrl}
+                  alt="Profile avatar"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                (fullName || userEmail || "GR").slice(0, 2).toUpperCase()
+              )}
+            </div>
           </div>
         ) : (
           <form
@@ -420,29 +423,40 @@ export default function ProfilePage() {
           ) : (
             groupedRuns.map(([dateLabel, dayRuns]) => (
               <div key={dateLabel} className="space-y-2.5">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] px-1">
+                <h3 className="text-xs sm:text-sm font-extrabold tracking-wider text-red-500 uppercase px-1">
                   {dateLabel}
                 </h3>
 
                 <div className="space-y-2.5">
                   {dayRuns.map((run) => {
+                    const timeStr = new Date(run.created_at).toLocaleTimeString(
+                      [],
+                      { hour: "2-digit", minute: "2-digit" }
+                    );
                     return (
                       <button
                         key={run.id}
                         type="button"
                         onClick={() => setSelectedRun(run)}
-                        className="w-full text-left rounded-2xl bg-slate-900/70 backdrop-blur-xl border border-white/15 p-4 hover:border-[#00E5FF]/50 transition flex items-center justify-between gap-3 touch-manipulation cursor-pointer select-none"
+                        className="w-full text-left rounded-2xl bg-gradient-to-br from-[#0e1628]/95 via-[#0b1220]/95 to-[#121a2e]/95 border border-white/12 hover:border-amber-400/40 p-3.5 shadow-md transition-all flex items-center justify-between gap-3 touch-manipulation cursor-pointer select-none"
                       >
-                        <div className="space-y-1.5 min-w-0">
-                          <div className="font-semibold text-sm truncate">
-                            {run.title}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-white truncate">
+                              Ground Run
+                            </span>
+                            <span className="text-sky-400 font-semibold text-xs shrink-0">
+                              {timeStr}
+                            </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                            <span className="font-bold text-[#00E5FF]">
+                          <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                            <span className="text-red-400 bg-red-500/12 border border-red-500/25 px-2.5 py-0.5 rounded-lg font-extrabold text-xs sm:text-sm">
                               {formatDistance(run.distance_meters)}
                             </span>
-                            <span>{formatDuration(run.duration_seconds)}</span>
-                            <span>
+                            <span className="text-emerald-400 bg-emerald-500/12 border border-emerald-500/25 px-2.5 py-0.5 rounded-lg font-extrabold text-xs sm:text-sm">
+                              {formatDuration(run.duration_seconds)}
+                            </span>
+                            <span className="text-amber-300 bg-amber-500/12 border border-amber-500/25 px-2.5 py-0.5 rounded-lg font-extrabold text-xs sm:text-sm">
                               {run.avg_pace.replace(" min/km", "")} min/km
                             </span>
                           </div>
