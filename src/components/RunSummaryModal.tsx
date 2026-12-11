@@ -538,6 +538,28 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
           )}
         </div>
 
+        {/* 25-Min Exam Checkpoint Banner (when run crossed 25:00) */}
+        {run.checkpoint_25min && (
+          <div className="rounded-2xl bg-gradient-to-r from-cyan-500/15 via-emerald-500/15 to-amber-500/15 border border-cyan-400/35 p-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+                25 Min Exam Checkpoint
+              </div>
+              <div className="text-lg font-black text-white mt-0.5">
+                {formatDistance(run.checkpoint_25min.distance_meters)} in 25:00
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                25m Avg Pace
+              </div>
+              <div className="text-sm font-extrabold text-amber-300 mt-0.5">
+                {run.checkpoint_25min.avg_pace}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Route Map Preview with Play Button */}
         <div
           ref={mapWrapperRef}

@@ -11,6 +11,8 @@ import {
   RefreshCw,
   User as UserIcon,
   Lock,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -45,7 +47,13 @@ import {
   syncUnsyncedRuns,
 } from "@/lib/runSync";
 import { computeKilometerSplits } from "@/lib/splits";
-import type { Profile, RoutePoint, RunRecord, RunSplit } from "@/types/run";
+import type {
+  Checkpoint25Min,
+  Profile,
+  RoutePoint,
+  RunRecord,
+  RunSplit,
+} from "@/types/run";
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -101,6 +109,8 @@ export default function DashboardPage() {
   const [userInitials, setUserInitials] = useState("GR");
   const [todayFormatted, setTodayFormatted] = useState("");
   const [showMap, setShowMap] = useState(false);
+  const [runMode, setRunMode] = useState<"25min" | "unlimited">("25min");
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
 
   useEffect(() => {
     setTodayFormatted(
@@ -166,6 +176,59 @@ export default function DashboardPage() {
   const [smoothedCurrentSpeedMPerMin, setSmoothedCurrentSpeedMPerMin] = useState(0);
   const [smoothedMaxSpeedMPerMin, setSmoothedMaxSpeedMPerMin] = useState(0);
   const smoothedMaxSpeedRef = useRef(0);
+  const startedModeRef = useRef<"25min" | "unlimited">("25min");
+  const checkpoint25MinRef = useRef<Checkpoint25Min | null>(null);
+  const spokenTimeMilestonesRef = useRef<Set<number>>(new Set());
+  const spokenDistMilestonesRef = useRef<Set<number>>(new Set());
+  const speechQueueRef = useRef<string[]>([]);
+  const isSpeakingRef = useRef(false);
+  const voiceEnabledRef = useRef(true);
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+    if (!voiceEnabled && typeof window !== "undefined" && "speechSynthesis" in window) {
+      speechQueueRef.current = [];
+      isSpeakingRef.current = false;
+      window.speechSynthesis.cancel();
+    }
+  }, [voiceEnabled]);
+
+  const processSpeechQueue = useCallback(() => {
+    if (
+      !voiceEnabledRef.current ||
+      isSpeakingRef.current ||
+      speechQueueRef.current.length === 0 ||
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window)
+    ) {
+      return;
+    }
+    const nextText = speechQueueRef.current.shift();
+    if (!nextText) return;
+
+    isSpeakingRef.current = true;
+    const utterance = new SpeechSynthesisUtterance(nextText);
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
+    utterance.onend = () => {
+      isSpeakingRef.current = false;
+      processSpeechQueue();
+    };
+    utterance.onerror = () => {
+      isSpeakingRef.current = false;
+      processSpeechQueue();
+    };
+    window.speechSynthesis.speak(utterance);
+  }, []);
+
+  const enqueueSpeech = useCallback(
+    (text: string) => {
+      if (!voiceEnabledRef.current) return;
+      speechQueueRef.current.push(text);
+      processSpeechQueue();
+    },
+    [processSpeechQueue]
+  );
 
   // Fetch user profile for top-right avatar/initials & sync on focus
   const loadProfile = useCallback(async () => {
@@ -376,6 +439,55 @@ export default function DashboardPage() {
         lastSplitMetersRef.current = (kmIndex + 1) * 1000;
         lastSplitTimeRef.current = elapsedRef.current;
       }
+
+      // Distance voice milestones (whole minutes only)
+      const dist = nextDiag.totalDistanceMeters;
+      const elapsedMin = Math.max(1, Math.round(elapsedRef.current / 60));
+      const remMin = Math.max(0, 25 - elapsedMin);
+      const is25Mode = startedModeRef.current === "25min";
+      const distMilestones: { meters: number; text: string }[] = [
+        {
+          meters: 1000,
+          text: is25Mode
+            ? `One kilometer complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `One kilometer complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 2000,
+          text: is25Mode
+            ? `Two kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `Two kilometers complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 3000,
+          text: is25Mode
+            ? `Three kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `Three kilometers complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 4000,
+          text: is25Mode
+            ? `Four kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `Four kilometers complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 4500,
+          text: is25Mode
+            ? `500 meters remaining. ${remMin} minutes left.`
+            : `500 meters remaining.`,
+        },
+        {
+          meters: 5000,
+          text: `Five kilometers complete in ${elapsedMin} minutes.`,
+        },
+      ];
+
+      for (const m of distMilestones) {
+        if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
+          spokenDistMilestonesRef.current.add(m.meters);
+          enqueueSpeech(m.text);
+        }
+      }
     };
 
     navigator.geolocation.getCurrentPosition(
@@ -471,9 +583,42 @@ export default function DashboardPage() {
     if (runState !== "running") return;
     const interval = setInterval(() => {
       elapsedRef.current += 1;
-      setElapsedSeconds(elapsedRef.current);
-      const nextDiag = gpsEngineRef.current.getDiagnostics(elapsedRef.current);
+      const sec = elapsedRef.current;
+      setElapsedSeconds(sec);
+      const nextDiag = gpsEngineRef.current.getDiagnostics(sec);
       setDiagnostics(nextDiag);
+
+      // Time voice milestones (whole minutes only, speaks before any km milestone)
+      const timeMilestones = [
+        { sec: 300, min: 5 },
+        { sec: 600, min: 10 },
+        { sec: 900, min: 15 },
+        { sec: 1200, min: 20 },
+        { sec: 1380, min: 23 },
+        { sec: 1440, min: 24 },
+        { sec: 1500, min: 25 },
+      ];
+      for (const tm of timeMilestones) {
+        if (sec === tm.sec && !spokenTimeMilestonesRef.current.has(tm.min)) {
+          spokenTimeMilestonesRef.current.add(tm.min);
+          enqueueSpeech(`${tm.min} minutes complete`);
+        }
+      }
+
+      // 25:00 (1500s) Exam Checkpoint snapshot + auto-switch to Unlimited
+      if (
+        sec === 1500 &&
+        startedModeRef.current === "25min" &&
+        !checkpoint25MinRef.current
+      ) {
+        const pts25 = sanitizeRoutePoints(gpsEngineRef.current.getPoints());
+        checkpoint25MinRef.current = {
+          distance_meters: Number(nextDiag.totalDistanceMeters.toFixed(2)),
+          avg_pace: formatPace(nextDiag.totalDistanceMeters, 1500),
+          splits: computeKilometerSplits(pts25, nextDiag.totalDistanceMeters, 1500),
+        };
+        setRunMode("unlimited");
+      }
 
       // Record completed 1 km splits while running
       const completedKmCount = Math.floor(nextDiag.totalDistanceMeters / 1000);
@@ -490,6 +635,55 @@ export default function DashboardPage() {
         });
         lastSplitMetersRef.current = (kmIndex + 1) * 1000;
         lastSplitTimeRef.current = elapsedRef.current;
+      }
+
+      // Distance voice milestones (whole minutes only)
+      const dist = nextDiag.totalDistanceMeters;
+      const elapsedMin = Math.max(1, Math.round(elapsedRef.current / 60));
+      const remMin = Math.max(0, 25 - elapsedMin);
+      const is25Mode = startedModeRef.current === "25min";
+      const distMilestones: { meters: number; text: string }[] = [
+        {
+          meters: 1000,
+          text: is25Mode
+            ? `One kilometer complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `One kilometer complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 2000,
+          text: is25Mode
+            ? `Two kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `Two kilometers complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 3000,
+          text: is25Mode
+            ? `Three kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `Three kilometers complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 4000,
+          text: is25Mode
+            ? `Four kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
+            : `Four kilometers complete in ${elapsedMin} minutes.`,
+        },
+        {
+          meters: 4500,
+          text: is25Mode
+            ? `500 meters remaining. ${remMin} minutes left.`
+            : `500 meters remaining.`,
+        },
+        {
+          meters: 5000,
+          text: `Five kilometers complete in ${elapsedMin} minutes.`,
+        },
+      ];
+
+      for (const m of distMilestones) {
+        if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
+          spokenDistMilestonesRef.current.add(m.meters);
+          enqueueSpeech(m.text);
+        }
       }
     }, 1000);
     return () => clearInterval(interval);
@@ -522,6 +716,12 @@ export default function DashboardPage() {
     lastMovementTsRef.current = 0;
     lastFilteredCoordRef.current = null;
     smoothedMaxSpeedRef.current = 0;
+    startedModeRef.current = runMode;
+    checkpoint25MinRef.current = null;
+    spokenTimeMilestonesRef.current.clear();
+    spokenDistMilestonesRef.current.clear();
+    speechQueueRef.current = [];
+    isSpeakingRef.current = false;
     setSmoothedCurrentSpeedMPerMin(0);
     setSmoothedMaxSpeedMPerMin(0);
     setElapsedSeconds(0);
@@ -541,6 +741,7 @@ export default function DashboardPage() {
         clearInterval(timer);
         gpsEngineRef.current.setRecording(true);
         setRunState("running");
+        enqueueSpeech("Start");
       }
     }, 1000);
   };
@@ -594,6 +795,7 @@ export default function DashboardPage() {
       route_coordinates: safePoints,
       route_points: safePoints,
       splits: finalSplits,
+      checkpoint_25min: checkpoint25MinRef.current ?? undefined,
       gps_stats: gpsStats,
       created_at: now.toISOString(),
     };
@@ -707,6 +909,61 @@ export default function DashboardPage() {
             </div>
           </div>
         </header>
+
+        {/* Compact Mode Switcher (25 Min | Unlimited) + Voice Toggle */}
+        <div className="shrink-0 relative z-30 pointer-events-auto flex items-center justify-between gap-2 px-1">
+          <div className="inline-flex items-center rounded-full bg-slate-900/80 border border-white/15 p-0.5">
+            <button
+              type="button"
+              disabled={runState !== "idle"}
+              onClick={() => {
+                setRunMode("25min");
+                setVoiceEnabled(true);
+              }}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold transition touch-manipulation cursor-pointer ${
+                runMode === "25min"
+                  ? "bg-[#00E5FF] text-slate-950 shadow"
+                  : "text-slate-300 hover:text-white disabled:opacity-60"
+              }`}
+            >
+              25 Min
+            </button>
+            <button
+              type="button"
+              disabled={runState !== "idle"}
+              onClick={() => setRunMode("unlimited")}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold transition touch-manipulation cursor-pointer ${
+                runMode === "unlimited"
+                  ? "bg-emerald-400 text-slate-950 shadow"
+                  : "text-slate-300 hover:text-white disabled:opacity-60"
+              }`}
+            >
+              Unlimited
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setVoiceEnabled((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold transition active:scale-95 touch-manipulation cursor-pointer ${
+              voiceEnabled
+                ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                : "bg-slate-900/80 border-white/15 text-slate-400"
+            }`}
+          >
+            {voiceEnabled ? (
+              <>
+                <Volume2 className="w-3.5 h-3.5" />
+                Voice ON
+              </>
+            ) : (
+              <>
+                <VolumeX className="w-3.5 h-3.5" />
+                Mute
+              </>
+            )}
+          </button>
+        </div>
 
         {/* Smart Location Permission Banner (hidden when active) */}
         {(locationStatus === "denied" ||

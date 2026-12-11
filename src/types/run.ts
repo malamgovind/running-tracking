@@ -22,6 +22,12 @@ export interface RunSplit {
   paceSecPerKm: number;
 }
 
+export interface Checkpoint25Min {
+  distance_meters: number;
+  avg_pace: string;
+  splits: RunSplit[];
+}
+
 export interface RunRecord {
   id: string;
   user_id: string;
@@ -33,6 +39,7 @@ export interface RunRecord {
   route_coordinates: RoutePoint[];
   route_points?: RoutePoint[];
   splits?: RunSplit[];
+  checkpoint_25min?: Checkpoint25Min;
   gps_stats: GpsStats;
   created_at: string;
 }
