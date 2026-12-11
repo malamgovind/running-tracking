@@ -107,7 +107,7 @@ export default function DashboardPage() {
   const [userInitials, setUserInitials] = useState("GR");
   const [todayFormatted, setTodayFormatted] = useState("");
   const [showMap, setShowMap] = useState(false);
-  const [runMode, setRunMode] = useState<"25min" | "unlimited">("25min");
+  const [runMode, setRunMode] = useState<"5km" | "unlimited">("5km");
   const [voiceEnabled, setVoiceEnabled] = useState(true);
 
   useEffect(() => {
@@ -174,7 +174,7 @@ export default function DashboardPage() {
   const [smoothedCurrentSpeedMPerMin, setSmoothedCurrentSpeedMPerMin] = useState(0);
   const [smoothedMaxSpeedMPerMin, setSmoothedMaxSpeedMPerMin] = useState(0);
   const smoothedMaxSpeedRef = useRef(0);
-  const startedModeRef = useRef<"25min" | "unlimited">("25min");
+  const startedModeRef = useRef<"5km" | "unlimited">("5km");
   const autoStoppedRef = useRef(false);
   const runStateRef = useRef<RunState>("idle");
   const stopAndSaveRef = useRef<() => void>(() => {});
@@ -229,10 +229,76 @@ export default function DashboardPage() {
   const enqueueSpeech = useCallback(
     (text: string) => {
       if (!voiceEnabledRef.current) return;
+      if (startedModeRef.current !== "5km") return;
       speechQueueRef.current.push(text);
       processSpeechQueue();
     },
     [processSpeechQueue]
+  );
+
+  const checkDistanceMilestonesAndAutoStop = useCallback(
+    (dist: number) => {
+      if (startedModeRef.current !== "5km" || runStateRef.current !== "running") {
+        return;
+      }
+
+      const sec = elapsedRef.current;
+      const elapsedMin = Math.max(1, Math.round(sec / 60));
+      const remMin = Math.max(0, 25 - elapsedMin);
+      const isOvertime = sec > 1500;
+
+      const distMilestones: { meters: number; text: string }[] = [
+        {
+          meters: 1000,
+          text: isOvertime
+            ? `One kilometer complete in ${elapsedMin} minutes.`
+            : `One kilometer complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`,
+        },
+        {
+          meters: 2000,
+          text: isOvertime
+            ? `Two kilometers complete in ${elapsedMin} minutes.`
+            : `Two kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`,
+        },
+        {
+          meters: 3000,
+          text: isOvertime
+            ? `Three kilometers complete in ${elapsedMin} minutes.`
+            : `Three kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`,
+        },
+        {
+          meters: 4000,
+          text: isOvertime
+            ? `Four kilometers complete in ${elapsedMin} minutes.`
+            : `Four kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`,
+        },
+        {
+          meters: 4500,
+          text: isOvertime
+            ? `500 meters remaining.`
+            : `500 meters remaining. ${remMin} minutes left.`,
+        },
+        {
+          meters: 5000,
+          text: isOvertime
+            ? `5 kilometers complete, ${elapsedMin} minutes`
+            : `Five kilometers complete in ${elapsedMin} minutes.`,
+        },
+      ];
+
+      for (const m of distMilestones) {
+        if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
+          spokenDistMilestonesRef.current.add(m.meters);
+          enqueueSpeech(m.text);
+        }
+      }
+
+      if (dist >= 5000 && !autoStoppedRef.current) {
+        autoStoppedRef.current = true;
+        stopAndSaveRef.current();
+      }
+    },
+    [enqueueSpeech]
   );
 
   // Fetch user profile for top-right avatar/initials & sync on focus
@@ -445,66 +511,8 @@ export default function DashboardPage() {
         lastSplitTimeRef.current = elapsedRef.current;
       }
 
-      // Distance voice milestones (whole minutes only)
-      const dist = nextDiag.totalDistanceMeters;
-      const elapsedMin = Math.max(1, Math.round(elapsedRef.current / 60));
-      const remMin = Math.max(0, 25 - elapsedMin);
-      const is25Mode = startedModeRef.current === "25min";
-      const distMilestones: { meters: number; text: string }[] = [
-        {
-          meters: 1000,
-          text: is25Mode
-            ? `One kilometer complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `One kilometer complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 2000,
-          text: is25Mode
-            ? `Two kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `Two kilometers complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 3000,
-          text: is25Mode
-            ? `Three kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `Three kilometers complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 4000,
-          text: is25Mode
-            ? `Four kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `Four kilometers complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 4500,
-          text: is25Mode
-            ? `500 meters remaining. ${remMin} minutes left.`
-            : `500 meters remaining.`,
-        },
-        {
-          meters: 5000,
-          text: `Five kilometers complete in ${elapsedMin} minutes.`,
-        },
-      ];
-
-      if (runStateRef.current === "running") {
-        for (const m of distMilestones) {
-          if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
-            spokenDistMilestonesRef.current.add(m.meters);
-            enqueueSpeech(m.text);
-          }
-        }
-
-        // Auto-stop at 5.00 km (5000m) when run started in 25 Min mode (Condition B & C)
-        if (
-          startedModeRef.current === "25min" &&
-          dist >= 5000 &&
-          !autoStoppedRef.current
-        ) {
-          autoStoppedRef.current = true;
-          stopAndSaveRef.current();
-        }
-      }
+      // Distance voice milestones & 5 KM auto-stop
+      checkDistanceMilestonesAndAutoStop(nextDiag.totalDistanceMeters);
     };
 
     navigator.geolocation.getCurrentPosition(
@@ -534,7 +542,7 @@ export default function DashboardPage() {
         timeout: 10000,
       }
     );
-  }, []);
+  }, [checkDistanceMilestonesAndAutoStop]);
 
   // Smart Location Permission Check
   const checkLocationPermission = useCallback(async () => {
@@ -605,36 +613,46 @@ export default function DashboardPage() {
       const nextDiag = gpsEngineRef.current.getDiagnostics(sec);
       setDiagnostics(nextDiag);
 
-      // Time voice milestones (whole minutes only, speaks before any km milestone)
-      const timeMilestones = [
-        { sec: 300, min: 5 },
-        { sec: 600, min: 10 },
-        { sec: 900, min: 15 },
-        { sec: 1200, min: 20 },
-        { sec: 1380, min: 23 },
-        { sec: 1440, min: 24 },
-        { sec: 1500, min: 25 },
-      ];
-      for (const tm of timeMilestones) {
-        if (sec === tm.sec && !spokenTimeMilestonesRef.current.has(tm.min)) {
-          spokenTimeMilestonesRef.current.add(tm.min);
-          enqueueSpeech(`${tm.min} minutes complete`);
+      // Time voice milestones in 5 KM mode (whole minutes only, speaks before km milestone)
+      if (startedModeRef.current === "5km") {
+        const timeMilestones = [
+          { sec: 300, min: 5 },
+          { sec: 600, min: 10 },
+          { sec: 900, min: 15 },
+          { sec: 1200, min: 20 },
+          { sec: 1320, min: 22 },
+          { sec: 1380, min: 23 },
+          { sec: 1440, min: 24 },
+          { sec: 1500, min: 25 },
+        ];
+        for (const tm of timeMilestones) {
+          if (sec === tm.sec && !spokenTimeMilestonesRef.current.has(tm.min)) {
+            spokenTimeMilestonesRef.current.add(tm.min);
+            enqueueSpeech(`${tm.min} minutes complete`);
+          }
         }
-      }
 
-      // 25:00 (1500s) Exam Checkpoint snapshot + auto-switch to Unlimited
-      if (
-        sec === 1500 &&
-        startedModeRef.current === "25min" &&
-        !checkpoint25MinRef.current
-      ) {
-        const pts25 = sanitizeRoutePoints(gpsEngineRef.current.getPoints());
-        checkpoint25MinRef.current = {
-          distance_meters: Number(nextDiag.totalDistanceMeters.toFixed(2)),
-          avg_pace: formatPace(nextDiag.totalDistanceMeters, 1500),
-          splits: computeKilometerSplits(pts25, nextDiag.totalDistanceMeters, 1500),
-        };
-        setRunMode("unlimited");
+        // Silently snapshot 25:00 exam checkpoint without stopping or switching mode
+        if (sec === 1500 && !checkpoint25MinRef.current) {
+          const pts25 = sanitizeRoutePoints(gpsEngineRef.current.getPoints());
+          checkpoint25MinRef.current = {
+            distance_meters: Number(nextDiag.totalDistanceMeters.toFixed(2)),
+            avg_pace: formatPace(nextDiag.totalDistanceMeters, 1500),
+            splits: computeKilometerSplits(pts25, nextDiag.totalDistanceMeters, 1500),
+          };
+        }
+
+        // Overtime coaching every 1 minute after 25:00 (26, 27, 28...) until 5.0 km
+        if (sec > 1500 && sec % 60 === 0 && nextDiag.totalDistanceMeters < 5000) {
+          const overtimeMin = Math.round(sec / 60);
+          if (!spokenTimeMilestonesRef.current.has(overtimeMin)) {
+            spokenTimeMilestonesRef.current.add(overtimeMin);
+            const kmLabel = (nextDiag.totalDistanceMeters / 1000)
+              .toFixed(1)
+              .replace(/\.0$/, "");
+            enqueueSpeech(`${kmLabel} kilometers complete, ${overtimeMin} minutes`);
+          }
+        }
       }
 
       // Record completed 1 km splits while running
@@ -654,67 +672,11 @@ export default function DashboardPage() {
         lastSplitTimeRef.current = elapsedRef.current;
       }
 
-      // Distance voice milestones (whole minutes only)
-      const dist = nextDiag.totalDistanceMeters;
-      const elapsedMin = Math.max(1, Math.round(elapsedRef.current / 60));
-      const remMin = Math.max(0, 25 - elapsedMin);
-      const is25Mode = startedModeRef.current === "25min";
-      const distMilestones: { meters: number; text: string }[] = [
-        {
-          meters: 1000,
-          text: is25Mode
-            ? `One kilometer complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `One kilometer complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 2000,
-          text: is25Mode
-            ? `Two kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `Two kilometers complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 3000,
-          text: is25Mode
-            ? `Three kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `Three kilometers complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 4000,
-          text: is25Mode
-            ? `Four kilometers complete in ${elapsedMin} minutes. ${remMin} minutes remaining.`
-            : `Four kilometers complete in ${elapsedMin} minutes.`,
-        },
-        {
-          meters: 4500,
-          text: is25Mode
-            ? `500 meters remaining. ${remMin} minutes left.`
-            : `500 meters remaining.`,
-        },
-        {
-          meters: 5000,
-          text: `Five kilometers complete in ${elapsedMin} minutes.`,
-        },
-      ];
-
-      for (const m of distMilestones) {
-        if (dist >= m.meters && !spokenDistMilestonesRef.current.has(m.meters)) {
-          spokenDistMilestonesRef.current.add(m.meters);
-          enqueueSpeech(m.text);
-        }
-      }
-
-      // Auto-stop at 5.00 km (5000m) when run started in 25 Min mode (Condition B & C)
-      if (
-        startedModeRef.current === "25min" &&
-        dist >= 5000 &&
-        !autoStoppedRef.current
-      ) {
-        autoStoppedRef.current = true;
-        stopAndSaveRef.current();
-      }
+      // Distance voice milestones & 5 KM auto-stop
+      checkDistanceMilestonesAndAutoStop(nextDiag.totalDistanceMeters);
     }, 1000);
     return () => clearInterval(interval);
-  }, [runState]);
+  }, [runState, checkDistanceMilestonesAndAutoStop, enqueueSpeech]);
 
   const isGpsReady = Boolean(
     currentLocation &&
@@ -929,28 +891,31 @@ export default function DashboardPage() {
           </div>
         </header>
 
-        {/* Compact Mode Switcher (25 Min | Unlimited) + Voice Toggle */}
+        {/* Compact Mode Switcher (5 KM | Unlimited) + Voice Toggle */}
         <div className="shrink-0 relative z-30 pointer-events-auto flex items-center justify-between gap-2 px-1">
           <div className="inline-flex items-center rounded-full bg-slate-900/80 border border-white/15 p-0.5">
             <button
               type="button"
               disabled={runState !== "idle"}
               onClick={() => {
-                setRunMode("25min");
+                setRunMode("5km");
                 setVoiceEnabled(true);
               }}
               className={`px-3 py-1 rounded-full text-[11px] font-bold transition touch-manipulation cursor-pointer ${
-                runMode === "25min"
+                runMode === "5km"
                   ? "bg-[#00E5FF] text-slate-950 shadow"
                   : "text-slate-300 hover:text-white disabled:opacity-60"
               }`}
             >
-              25 Min
+              5 KM
             </button>
             <button
               type="button"
               disabled={runState !== "idle"}
-              onClick={() => setRunMode("unlimited")}
+              onClick={() => {
+                setRunMode("unlimited");
+                setVoiceEnabled(false);
+              }}
               className={`px-3 py-1 rounded-full text-[11px] font-bold transition touch-manipulation cursor-pointer ${
                 runMode === "unlimited"
                   ? "bg-emerald-400 text-slate-950 shadow"
@@ -963,14 +928,15 @@ export default function DashboardPage() {
 
           <button
             type="button"
+            disabled={runMode === "unlimited"}
             onClick={() => setVoiceEnabled((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold transition active:scale-95 touch-manipulation cursor-pointer ${
-              voiceEnabled
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold transition active:scale-95 touch-manipulation cursor-pointer disabled:opacity-50 ${
+              runMode === "5km" && voiceEnabled
                 ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
                 : "bg-slate-900/80 border-white/15 text-slate-400"
             }`}
           >
-            {voiceEnabled ? (
+            {runMode === "5km" && voiceEnabled ? (
               <>
                 <Volume2 className="w-3.5 h-3.5" />
                 Voice ON

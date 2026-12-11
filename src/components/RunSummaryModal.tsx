@@ -647,7 +647,9 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                 1,
                 ...splits.map((s) => s.durationSec || 0)
               );
+              let cumulativeSec = 0;
               return splits.map((split, idx) => {
+                cumulativeSec += split.durationSec || 0;
                 const barPercent = Math.max(
                   12,
                   Math.min(
@@ -675,9 +677,16 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
                         style={{ width: `${barPercent}%` }}
                       />
                     </div>
-                    <span className="shrink-0 text-base sm:text-lg font-extrabold tracking-tight text-white tabular-nums">
-                      {formatDuration(split.durationSec)}
-                    </span>
+                    <div className="shrink-0 text-right tabular-nums">
+                      <span className="text-base sm:text-lg font-extrabold tracking-tight text-white">
+                        {formatDuration(split.durationSec)}
+                      </span>
+                      {splits.length > 1 && (
+                        <span className="block text-[10px] font-semibold text-slate-400">
+                          Total {formatDuration(cumulativeSec)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               });
