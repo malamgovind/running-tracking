@@ -190,26 +190,36 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
         ctx.fill();
 
-        // Current / Finish marker (red)
+        // Current / Leading moving head dot (red with crisp white border & glow)
         const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.save();
+        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
+        ctx.shadowBlur = 14;
         ctx.fillStyle = "#ef4444";
         ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
         ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
 
-        // Top-left bold stats overlay (button-free)
+        // Top-left bold color-coded stats overlay (button-free)
         ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.9)";
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "rgba(0,0,0,0.92)";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#ef4444";
         ctx.font = "900 64px sans-serif";
         ctx.fillText(formatDistance(run.distance_meters), 44, 108);
 
-        ctx.font = "700 28px sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.font = "800 28px sans-serif";
+        ctx.fillStyle = "#22c55e";
         ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillStyle = "#facc15";
         ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillStyle = "#38bdf8";
         ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillStyle = "#fb923c";
         ctx.fillText(`Kcal: ${calories}`, 44, 282);
         ctx.restore();
 
@@ -374,26 +384,36 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
         ctx.fill();
 
-        // Current / Finish marker (red)
+        // Current / Leading moving head dot (red with crisp white border & glow)
         const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.save();
+        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
+        ctx.shadowBlur = 14;
         ctx.fillStyle = "#ef4444";
         ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
         ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
 
-        // Top-left bold stats overlay (button-free)
+        // Top-left bold color-coded stats overlay (button-free)
         ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.9)";
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "rgba(0,0,0,0.92)";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#ef4444";
         ctx.font = "900 64px sans-serif";
         ctx.fillText(formatDistance(run.distance_meters), 44, 108);
 
-        ctx.font = "700 28px sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.font = "800 28px sans-serif";
+        ctx.fillStyle = "#22c55e";
         ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillStyle = "#facc15";
         ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillStyle = "#38bdf8";
         ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillStyle = "#fb923c";
         ctx.fillText(`Kcal: ${calories}`, 44, 282);
         ctx.restore();
 
@@ -672,26 +692,36 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
         ctx.fill();
 
-        // Current / Finish marker (red)
+        // Current / Leading moving head dot (red with crisp white border & glow)
         const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.save();
+        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
+        ctx.shadowBlur = 14;
         ctx.fillStyle = "#ef4444";
         ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
         ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
 
-        // Top-left bold stats overlay (button-free)
+        // Top-left bold color-coded stats overlay (button-free)
         ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.9)";
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "rgba(0,0,0,0.92)";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#ef4444";
         ctx.font = "900 64px sans-serif";
         ctx.fillText(formatDistance(run.distance_meters), 44, 108);
 
-        ctx.font = "700 28px sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.font = "800 28px sans-serif";
+        ctx.fillStyle = "#22c55e";
         ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillStyle = "#facc15";
         ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillStyle = "#38bdf8";
         ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillStyle = "#fb923c";
         ctx.fillText(`Kcal: ${calories}`, 44, 282);
         ctx.restore();
 
@@ -775,12 +805,17 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
       {/* Main Content */}
       <div className="p-4 space-y-4 pb-8">
-        {/* Hero Header */}
+        {/* Hero Header: Side-by-side Red Distance + Green Timing */}
         <div className="pt-1">
           <p className="text-xs font-medium text-slate-400">{dateRangeLabel}</p>
-          <h2 className="text-4xl font-extrabold tracking-tight text-white mt-1">
-            {formatDistance(run.distance_meters)}
-          </h2>
+          <div className="flex items-baseline gap-4 mt-1">
+            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-red-500">
+              {formatDistance(run.distance_meters)}
+            </h2>
+            <span className="text-3xl sm:text-4xl font-black tracking-tight text-emerald-400 tabular-nums">
+              {formatDuration(run.duration_seconds)}
+            </span>
+          </div>
           {run.title && (
             <p className="text-xs text-emerald-400/90 font-medium mt-1">{run.title}</p>
           )}
@@ -991,26 +1026,36 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         ctx.arc(startPt.x, startPt.y, 12, 0, Math.PI * 2);
         ctx.fill();
 
-        // Current / Finish marker (red)
+        // Current / Leading moving head dot (red with crisp white border & glow)
         const endPt = project(pts[count - 1].lat, pts[count - 1].lng);
+        ctx.save();
+        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
+        ctx.shadowBlur = 14;
         ctx.fillStyle = "#ef4444";
         ctx.beginPath();
-        ctx.arc(endPt.x, endPt.y, 12, 0, Math.PI * 2);
+        ctx.arc(endPt.x, endPt.y, 13, 0, Math.PI * 2);
         ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
 
-        // Top-left bold stats overlay (button-free)
+        // Top-left bold color-coded stats overlay (button-free)
         ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.9)";
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "rgba(0,0,0,0.92)";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#ef4444";
         ctx.font = "900 64px sans-serif";
         ctx.fillText(formatDistance(run.distance_meters), 44, 108);
 
-        ctx.font = "700 28px sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.font = "800 28px sans-serif";
+        ctx.fillStyle = "#22c55e";
         ctx.fillText(`Moving Time: ${formatDuration(run.duration_seconds)}`, 44, 162);
+        ctx.fillStyle = "#facc15";
         ctx.fillText(`Pace (min/km): ${run.avg_pace.replace(" min/km", "")}`, 44, 202);
+        ctx.fillStyle = "#38bdf8";
         ctx.fillText(`Max Speed: ${maxSpeedKmh} km/h`, 44, 242);
+        ctx.fillStyle = "#fb923c";
         ctx.fillText(`Kcal: ${calories}`, 44, 282);
         ctx.restore();
 
@@ -1084,13 +1129,21 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
           >
             <RunMap
               routePoints={animatedPoints}
+              currentLocation={
+                animatedPoints.length > 0
+                  ? {
+                      lat: animatedPoints[animatedPoints.length - 1].lat,
+                      lng: animatedPoints[animatedPoints.length - 1].lng,
+                    }
+                  : null
+              }
               showStopPin={replayIndex >= routePoints.length}
               fitBoundsToRoute={true}
               interactive={false}
               className="w-full h-full"
             />
 
-            {/* Top-left Back Arrow & Large Bold White Overlay Stats */}
+            {/* Top-left Back Arrow & Large Bold Color-Coded Overlay Stats */}
             <div className="absolute top-4 left-4 z-10 space-y-3 pointer-events-none">
               <button
                 type="button"
@@ -1105,19 +1158,19 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
               </button>
 
               <div className="space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
-                <div className="text-4xl font-black tracking-tight text-white">
+                <div className="text-4xl font-black tracking-tight text-red-500">
                   {formatDistance(run.distance_meters)}
                 </div>
-                <div className="text-lg font-bold text-white">
+                <div className="text-lg font-extrabold text-emerald-400">
                   Moving Time: {formatDuration(run.duration_seconds)}
                 </div>
-                <div className="text-lg font-bold text-white">
+                <div className="text-lg font-extrabold text-amber-300">
                   Pace (min/km): {run.avg_pace.replace(" min/km", "")}
                 </div>
-                <div className="text-lg font-bold text-white">
+                <div className="text-lg font-extrabold text-sky-400">
                   Max Speed: {maxSpeedKmh} km/h
                 </div>
-                <div className="text-lg font-bold text-white">
+                <div className="text-lg font-extrabold text-orange-400">
                   Kcal: {calories}
                 </div>
               </div>
