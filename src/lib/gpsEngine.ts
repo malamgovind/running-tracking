@@ -52,7 +52,7 @@ export function getSignalStatus(accuracy: number | null): SignalStatus {
 
 export function formatDistance(meters: number): string {
   if (meters < 1000) {
-    return `${Math.round(meters)} m`;
+    return `${Math.round(meters)} mtr`;
   }
   return `${(meters / 1000).toFixed(2)} km`;
 }

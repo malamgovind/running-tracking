@@ -910,7 +910,9 @@ export default function DashboardPage() {
                 Avg Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-violet-400 tabular-nums mt-0.5">
-                {((diagnostics.avgSpeedKmh / 3.6) * 60).toFixed(1)}
+                {diagnostics.totalDistanceMeters < 10
+                  ? "0.0"
+                  : ((diagnostics.avgSpeedKmh / 3.6) * 60).toFixed(1)}
                 <span className="text-[10px] font-normal text-violet-200/80 ml-1">
                   m/min
                 </span>

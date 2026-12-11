@@ -58,8 +58,11 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
 
     const distKm = run.distance_meters / 1000;
     const mins = run.duration_seconds > 0 ? run.duration_seconds / 60 : 0;
-    const avgMPerMin = mins > 0 ? run.distance_meters / mins : 0;
+    const avgMPerMin =
+      run.distance_meters < 10 || mins <= 0 ? 0 : run.distance_meters / mins;
     const maxMPerMin = (run.max_speed_kmh / 3.6) * 60;
+
+    const shortDistLabel = `0 - ${Math.round(run.distance_meters)} mtr`;
 
     const resolvedSplits: RunSplit[] =
       run.splits && run.splits.length > 0
@@ -67,7 +70,10 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
         : run.distance_meters > 0 && run.duration_seconds > 0
         ? [
             {
-              segmentLabel: `0.0-${distKm.toFixed(2)} km`,
+              segmentLabel:
+                run.distance_meters < 1000
+                  ? shortDistLabel
+                  : `0.0-${distKm.toFixed(2)} km`,
               distanceKm: Number(distKm.toFixed(2)),
               durationSec: run.duration_seconds,
               paceFormatted: run.avg_pace.replace(" min/km", ""),
@@ -76,7 +82,7 @@ export default function RunSummaryModal({ run, onClose }: RunSummaryModalProps) 
           ]
         : [
             {
-              segmentLabel: "0.0-0.00 km",
+              segmentLabel: shortDistLabel,
               distanceKm: 0,
               durationSec: run.duration_seconds,
               paceFormatted: "--:--",
