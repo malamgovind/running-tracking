@@ -73,7 +73,7 @@ const ROUTE_SOURCE_ID = "run-route-source";
 const ROUTE_GLOW_LAYER_ID = "run-route-glow";
 const ROUTE_LINE_LAYER_ID = "run-route-line";
 
-export default function RunMap({
+function RunMap({
   routePoints,
   currentLocation = null,
   showStopPin = false,
@@ -407,3 +407,5 @@ export default function RunMap({
     </div>
   );
 }
+
+export default React.memo(RunMap);

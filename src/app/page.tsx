@@ -41,6 +41,17 @@ import {
 } from "@/lib/sanitize";
 import type { Profile, RoutePoint, RunRecord, RunSplit } from "@/types/run";
 
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 function formatSplitPace(durationSec: number, distanceKm: number): {
   paceFormatted: string;
   paceSecPerKm: number;
@@ -142,7 +153,12 @@ export default function DashboardPage() {
   const splitsRef = useRef<RunSplit[]>([]);
   const lastSplitMetersRef = useRef(0);
   const lastSplitTimeRef = useRef(0);
-  const stopConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speedSamplesRef = useRef<number[]>([]);
+  const consecutiveMovingSamplesRef = useRef(0);
+  const lastFilteredCoordRef = useRef<{ lat: number; lng: number; timestamp: number } | null>(null);
+  const [smoothedCurrentSpeedMPerMin, setSmoothedCurrentSpeedMPerMin] = useState(0);
+  const [smoothedMaxSpeedMPerMin, setSmoothedMaxSpeedMPerMin] = useState(0);
+  const smoothedMaxSpeedRef = useRef(0);
 
   // Fetch user profile for top-right avatar/initials & sync on focus
   const loadProfile = useCallback(async () => {
@@ -241,6 +257,12 @@ export default function DashboardPage() {
 
     const handlePosition = (position: GeolocationPosition) => {
       setLocationStatus("active");
+
+      // Ignore noisy GPS readings where accuracy > 25m
+      if (position.coords.accuracy > 25) {
+        return;
+      }
+
       const result = gpsEngineRef.current.processPosition(position);
       const loc = {
         lat: result.rawLocation.lat,
@@ -254,6 +276,40 @@ export default function DashboardPage() {
         );
       } catch {
         // Ignore sessionStorage errors
+      }
+
+      const nowTs = position.timestamp || Date.now();
+      const prevCoord = lastFilteredCoordRef.current;
+      let instantSpeedMPerMin = 0;
+
+      if (prevCoord) {
+        const dtSec = Math.max(0.5, (nowTs - prevCoord.timestamp) / 1000);
+        const stepDist = haversineMeters(prevCoord.lat, prevCoord.lng, loc.lat, loc.lng);
+        const speedMps = stepDist / dtSec;
+
+        if (stepDist >= 3.0 && speedMps >= 0.4 && speedMps <= 9.5) {
+          instantSpeedMPerMin = speedMps * 60;
+          consecutiveMovingSamplesRef.current += 1;
+          lastFilteredCoordRef.current = { lat: loc.lat, lng: loc.lng, timestamp: nowTs };
+        } else {
+          consecutiveMovingSamplesRef.current = 0;
+          if (stepDist >= 3.0) {
+            lastFilteredCoordRef.current = { lat: loc.lat, lng: loc.lng, timestamp: nowTs };
+          }
+        }
+      } else {
+        lastFilteredCoordRef.current = { lat: loc.lat, lng: loc.lng, timestamp: nowTs };
+      }
+
+      speedSamplesRef.current = [...speedSamplesRef.current.slice(-2), instantSpeedMPerMin];
+      const rollingAvg =
+        speedSamplesRef.current.reduce((sum, v) => sum + v, 0) /
+        speedSamplesRef.current.length;
+      setSmoothedCurrentSpeedMPerMin(rollingAvg);
+
+      if (consecutiveMovingSamplesRef.current >= 2 && rollingAvg > smoothedMaxSpeedRef.current) {
+        smoothedMaxSpeedRef.current = rollingAvg;
+        setSmoothedMaxSpeedMPerMin(rollingAvg);
       }
 
       if (result.accepted && result.point) {
@@ -420,6 +476,12 @@ export default function DashboardPage() {
     splitsRef.current = [];
     lastSplitMetersRef.current = 0;
     lastSplitTimeRef.current = 0;
+    speedSamplesRef.current = [];
+    consecutiveMovingSamplesRef.current = 0;
+    lastFilteredCoordRef.current = null;
+    smoothedMaxSpeedRef.current = 0;
+    setSmoothedCurrentSpeedMPerMin(0);
+    setSmoothedMaxSpeedMPerMin(0);
     setElapsedSeconds(0);
     setRoutePoints([]);
     setRunState("countdown");
@@ -443,22 +505,6 @@ export default function DashboardPage() {
 
   const handlePauseResume = () => {
     if (runState === "running") {
-      if (!stopConfirmPending) {
-        setStopConfirmPending(true);
-        if (stopConfirmTimerRef.current) {
-          clearTimeout(stopConfirmTimerRef.current);
-        }
-        stopConfirmTimerRef.current = setTimeout(() => {
-          setStopConfirmPending(false);
-        }, 3000);
-        return;
-      }
-
-      if (stopConfirmTimerRef.current) {
-        clearTimeout(stopConfirmTimerRef.current);
-        stopConfirmTimerRef.current = null;
-      }
-      setStopConfirmPending(false);
       gpsEngineRef.current.setRecording(false);
       setRunState("paused");
     } else if (runState === "paused") {
@@ -468,9 +514,9 @@ export default function DashboardPage() {
     }
   };
 
-  const handleStopAndSave = async () => {
+  const handleStopAndSave = () => {
     gpsEngineRef.current.setRecording(false);
-    await releaseWakeLock();
+    void releaseWakeLock();
 
     const finalPoints = gpsEngineRef.current.getPoints();
     const finalDiag = gpsEngineRef.current.getDiagnostics(elapsedRef.current);
@@ -478,66 +524,67 @@ export default function DashboardPage() {
     const duration = elapsedRef.current;
     const avgPace = formatPace(finalDiag.totalDistanceMeters, duration);
 
-    setSaving(true);
+    const now = new Date();
+    const title = `Ground Run • ${now.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    })}`;
+
+    const safePoints = sanitizeRoutePoints(finalPoints);
+    const safeDistance = Math.max(0, Math.min(finalDiag.totalDistanceMeters, 500000));
+    const safeDuration = Math.max(0, Math.min(Math.floor(duration), 86400 * 7));
+    const smoothedMaxKmh = (smoothedMaxSpeedRef.current / 60) * 3.6;
+    const safeMaxSpeed = Math.max(0, Math.min(smoothedMaxKmh, 50));
+
+    const finalSplits: RunSplit[] = [...splitsRef.current];
+    const remainingMeters = safeDistance - lastSplitMetersRef.current;
+    if (remainingMeters > 10) {
+      const startKm = (lastSplitMetersRef.current / 1000).toFixed(1);
+      const endKm = (safeDistance / 1000).toFixed(2);
+      const remKm = remainingMeters / 1000;
+      const remDuration = Math.max(1, safeDuration - lastSplitTimeRef.current);
+      const { paceFormatted, paceSecPerKm } = formatSplitPace(remDuration, remKm);
+      finalSplits.push({
+        segmentLabel: `${startKm}-${endKm} km`,
+        distanceKm: Number(remKm.toFixed(2)),
+        durationSec: remDuration,
+        paceFormatted,
+        paceSecPerKm,
+      });
+    }
+
+    const localRun: RunRecord = {
+      id: `local-${Date.now()}`,
+      user_id: "pending",
+      title,
+      distance_meters: Number(safeDistance.toFixed(2)),
+      duration_seconds: safeDuration,
+      avg_pace: avgPace,
+      max_speed_kmh: Number(safeMaxSpeed.toFixed(2)),
+      route_coordinates: safePoints,
+      route_points: safePoints,
+      splits: finalSplits,
+      gps_stats: gpsStats,
+      created_at: now.toISOString(),
+    };
+
+    // Instant 0ms UI response: open summary modal and reset run state immediately
     setSaveError(null);
+    setPreviewRun(localRun);
+    setRunState("idle");
 
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
-        setSaveError("You must be signed in to save runs.");
-        setRunState("idle");
-        setSaving(false);
-        return;
-      }
-
-      const now = new Date();
-      const title = `Ground Run • ${now.toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })}`;
-
-      const safePoints = sanitizeRoutePoints(finalPoints);
-      const safeDistance = Math.max(0, Math.min(finalDiag.totalDistanceMeters, 500000));
-      const safeDuration = Math.max(0, Math.min(Math.floor(duration), 86400 * 7));
-      const safeMaxSpeed = Math.max(0, Math.min(finalDiag.maxSpeedKmh, 50));
-
-      const finalSplits: RunSplit[] = [...splitsRef.current];
-      const remainingMeters = safeDistance - lastSplitMetersRef.current;
-      if (remainingMeters > 10) {
-        const startKm = (lastSplitMetersRef.current / 1000).toFixed(1);
-        const endKm = (safeDistance / 1000).toFixed(2);
-        const remKm = remainingMeters / 1000;
-        const remDuration = Math.max(1, safeDuration - lastSplitTimeRef.current);
-        const { paceFormatted, paceSecPerKm } = formatSplitPace(remDuration, remKm);
-        finalSplits.push({
-          segmentLabel: `${startKm}-${endKm} km`,
-          distanceKm: Number(remKm.toFixed(2)),
-          durationSec: remDuration,
-          paceFormatted,
-          paceSecPerKm,
-        });
-      }
-
-      const localRun: RunRecord = {
-        id: `local-${Date.now()}`,
-        user_id: user.id,
-        title,
-        distance_meters: Number(safeDistance.toFixed(2)),
-        duration_seconds: safeDuration,
-        avg_pace: avgPace,
-        max_speed_kmh: Number(safeMaxSpeed.toFixed(2)),
-        route_coordinates: safePoints,
-        route_points: safePoints,
-        splits: finalSplits,
-        gps_stats: gpsStats,
-        created_at: now.toISOString(),
-      };
-
-      let savedRun: RunRecord | null = null;
+    // Persist to Supabase asynchronously in the background
+    void (async () => {
       try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!user) {
+          setSaveError("You must be signed in to save runs.");
+          return;
+        }
+
         const basePayload = {
           user_id: user.id,
           title,
@@ -549,59 +596,47 @@ export default function DashboardPage() {
           gps_stats: gpsStats,
         };
 
-        const { data: inserted, error } = await supabase
-          .from("runs")
-          .insert({
-            ...basePayload,
-            route_points: finalPoints,
-            splits: finalSplits,
-          })
-          .select()
-          .single();
-
-        if (!error && inserted) {
-          savedRun = {
-            ...(inserted as RunRecord),
-            splits: (inserted as RunRecord).splits ?? finalSplits,
-          };
-        } else {
-          // Graceful fallback if splits / route_points columns don't exist yet
-          const { data: fallbackInserted, error: fallbackError } = await supabase
+        let saved = false;
+        try {
+          const { error } = await supabase
             .from("runs")
-            .insert(basePayload)
-            .select()
-            .single();
-
-          if (!fallbackError && fallbackInserted) {
-            savedRun = {
-              ...(fallbackInserted as RunRecord),
+            .insert({
+              ...basePayload,
+              route_points: finalPoints,
               splits: finalSplits,
-            };
+            });
+
+          if (!error) {
+            saved = true;
+          } else {
+            const { error: fallbackError } = await supabase
+              .from("runs")
+              .insert(basePayload);
+            if (!fallbackError) {
+              saved = true;
+            }
+          }
+        } catch {
+          // Fallback to localStorage below
+        }
+
+        if (!saved) {
+          try {
+            const key = `ground_runner_runs_${user.id}`;
+            const existingRaw = localStorage.getItem(key);
+            const existing = existingRaw ? (JSON.parse(existingRaw) as RunRecord[]) : [];
+            localStorage.setItem(
+              key,
+              JSON.stringify([{ ...localRun, user_id: user.id }, ...existing])
+            );
+          } catch {
+            // Ignore localStorage quota errors
           }
         }
       } catch {
-        // Fallback to localStorage below
+        setSaveError("Failed to save run. Please check your connection.");
       }
-
-      if (!savedRun) {
-        savedRun = localRun;
-        try {
-          const key = `ground_runner_runs_${user.id}`;
-          const existingRaw = localStorage.getItem(key);
-          const existing = existingRaw ? (JSON.parse(existingRaw) as RunRecord[]) : [];
-          localStorage.setItem(key, JSON.stringify([localRun, ...existing]));
-        } catch {
-          // Ignore localStorage quota errors
-        }
-      }
-
-      setPreviewRun(savedRun);
-    } catch {
-      setSaveError("Failed to save run. Please check your connection.");
-    } finally {
-      setSaving(false);
-      setRunState("idle");
-    }
+    })();
   };
 
   const signalBadgeColor =
@@ -749,7 +784,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={handleStartRun}
-                className={`w-[78%] max-w-[270px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl font-bold py-3 px-5 text-sm sm:text-base active:scale-[0.99] transition touch-manipulation cursor-pointer select-none ${
+                className={`w-[78%] max-w-[270px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl font-bold py-3 px-5 text-sm sm:text-base active:scale-95 transition-transform duration-75 touch-manipulation cursor-pointer select-none ${
                   isGpsReady
                     ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_24px_rgba(16,185,129,0.45)]"
                     : "bg-slate-800/90 border border-amber-400/50 text-amber-300 opacity-75"
@@ -771,12 +806,10 @@ export default function DashboardPage() {
                 type="button"
                 onClick={handlePauseResume}
                 disabled={saving || runState === "countdown"}
-                className="w-[72%] max-w-[250px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-blue-950/90 border border-amber-400/50 text-amber-300 font-bold py-3 px-4 text-xs sm:text-sm hover:bg-blue-900/90 active:scale-[0.99] transition disabled:opacity-50 touch-manipulation cursor-pointer select-none"
+                className="w-[72%] max-w-[250px] min-h-[44px] mx-auto flex items-center justify-center gap-2 rounded-2xl bg-blue-950/90 border border-amber-400/50 text-amber-300 font-bold py-3 px-4 text-xs sm:text-sm hover:bg-blue-900/90 active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
               >
                 <Pause className="w-4 h-4 fill-amber-300 shrink-0" />
-                <span className="truncate">
-                  {stopConfirmPending ? "TAP AGAIN TO STOP" : "STOP"}
-                </span>
+                <span className="truncate">STOP</span>
               </button>
             ) : (
               <div className="w-[88%] max-w-[340px] mx-auto grid grid-cols-2 gap-2.5">
@@ -784,7 +817,7 @@ export default function DashboardPage() {
                   type="button"
                   onClick={handlePauseResume}
                   disabled={saving}
-                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-[0.99] transition disabled:opacity-50 touch-manipulation cursor-pointer select-none"
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
                 >
                   <Play className="w-4 h-4 fill-slate-950" />
                   RESUME
@@ -794,7 +827,7 @@ export default function DashboardPage() {
                   type="button"
                   onClick={handleStopAndSave}
                   disabled={saving}
-                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-[0.99] transition disabled:opacity-50 touch-manipulation cursor-pointer select-none"
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 text-sm shadow-[0_0_20px_rgba(220,38,38,0.45)] active:scale-95 transition-transform duration-75 disabled:opacity-50 touch-manipulation cursor-pointer select-none"
                 >
                   <Square className="w-4 h-4 fill-white" />
                   {saving ? "SAVING..." : "FINISH"}
@@ -853,7 +886,7 @@ export default function DashboardPage() {
                 Current Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums mt-0.5">
-                {((diagnostics.currentSpeedKmh / 3.6) * 60).toFixed(1)}
+                {smoothedCurrentSpeedMPerMin.toFixed(1)}
                 <span className="text-[10px] font-normal text-emerald-200/80 ml-1">
                   m/min
                 </span>
@@ -865,7 +898,7 @@ export default function DashboardPage() {
                 Max Speed
               </div>
               <div className="text-sm sm:text-base font-bold text-sky-400 tabular-nums mt-0.5">
-                {((diagnostics.maxSpeedKmh / 3.6) * 60).toFixed(1)}
+                {smoothedMaxSpeedMPerMin.toFixed(1)}
                 <span className="text-[10px] font-normal text-sky-200/80 ml-1">
                   m/min
                 </span>
