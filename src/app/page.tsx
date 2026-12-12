@@ -13,7 +13,14 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import type { BackgroundGeolocationPlugin } from "@capacitor-community/background-geolocation";
 import { createClient } from "@/lib/supabase/client";
+
+const BackgroundGeolocation =
+  typeof window !== "undefined"
+    ? registerPlugin<BackgroundGeolocationPlugin>("BackgroundGeolocation")
+    : null;
 
 const RunMap = dynamic(() => import("@/components/RunMap"), {
   ssr: false,
@@ -192,13 +199,21 @@ export default function DashboardPage() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const oscillatorRef = useRef<OscillatorNode | null>(null);
   const runToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bgWatcherIdRef = useRef<string | null>(null);
+  const processPositionRef = useRef<(pos: GeolocationPosition) => void>(() => {});
 
   useEffect(() => {
     voiceEnabledRef.current = voiceEnabled;
-    if (!voiceEnabled && typeof window !== "undefined" && "speechSynthesis" in window) {
+    if (!voiceEnabled) {
       speechQueueRef.current = [];
       isSpeakingRef.current = false;
-      window.speechSynthesis.cancel();
+      if (Capacitor.isNativePlatform()) {
+        void import("@capacitor-community/text-to-speech")
+          .then(({ TextToSpeech }) => TextToSpeech.stop())
+          .catch(() => {});
+      } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     }
   }, [voiceEnabled]);
 
@@ -206,10 +221,33 @@ export default function DashboardPage() {
     if (
       !voiceEnabledRef.current ||
       isSpeakingRef.current ||
-      speechQueueRef.current.length === 0 ||
-      typeof window === "undefined" ||
-      !("speechSynthesis" in window)
+      speechQueueRef.current.length === 0
     ) {
+      return;
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      const nextText = speechQueueRef.current.shift();
+      if (!nextText) return;
+      isSpeakingRef.current = true;
+      void import("@capacitor-community/text-to-speech")
+        .then(({ TextToSpeech }) =>
+          TextToSpeech.speak({
+            text: nextText,
+            lang: "en-US",
+            rate: 1.0,
+            volume: 1.0,
+          })
+        )
+        .catch(() => {})
+        .finally(() => {
+          isSpeakingRef.current = false;
+          processSpeechQueue();
+        });
+      return;
+    }
+
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       return;
     }
     const nextText = speechQueueRef.current.shift();
@@ -519,6 +557,8 @@ export default function DashboardPage() {
       checkDistanceMilestonesAndAutoStop(nextDiag.totalDistanceMeters);
     };
 
+    processPositionRef.current = handlePosition;
+
     navigator.geolocation.getCurrentPosition(
       handlePosition,
       () => {
@@ -532,7 +572,12 @@ export default function DashboardPage() {
     );
 
     watchIdRef.current = navigator.geolocation.watchPosition(
-      handlePosition,
+      (position) => {
+        if (Capacitor.isNativePlatform() && bgWatcherIdRef.current !== null) {
+          return;
+        }
+        handlePosition(position);
+      },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
           setLocationStatus("denied");
@@ -656,12 +701,59 @@ export default function DashboardPage() {
     }
   }, []);
 
-  // Active-run Wake Lock re-acquire + Accidental Back / Tab Close / Refresh Guard
+  const stopNativeBackgroundWatcher = useCallback(async () => {
+    if (!Capacitor.isNativePlatform() || !BackgroundGeolocation || !bgWatcherIdRef.current) return;
+    const id = bgWatcherIdRef.current;
+    bgWatcherIdRef.current = null;
+    try {
+      await BackgroundGeolocation.removeWatcher({ id });
+    } catch {
+      // Ignore watcher removal errors
+    }
+  }, []);
+
+  // Active-run Wake Lock re-acquire + Native Background Geolocation + Back Guard
   useEffect(() => {
     if (runState !== "running") return;
 
+    let cancelled = false;
     void requestWakeLock();
     window.history.pushState({ activeRun: true }, "");
+
+    if (Capacitor.isNativePlatform() && BackgroundGeolocation) {
+      void BackgroundGeolocation.addWatcher(
+        {
+          backgroundMessage: "Tracking your run distance & pace in background.",
+          backgroundTitle: "Running Tracking Active",
+          requestPermissions: true,
+          stale: false,
+          distanceFilter: 2,
+        },
+        (location, error) => {
+          if (error || !location) return;
+          processPositionRef.current({
+            coords: {
+              latitude: location.latitude,
+              longitude: location.longitude,
+              accuracy: location.accuracy,
+              speed: location.speed ?? null,
+              altitude: location.altitude ?? null,
+              altitudeAccuracy: location.altitudeAccuracy ?? null,
+              heading: location.bearing ?? null,
+            },
+            timestamp: location.time ?? Date.now(),
+          } as GeolocationPosition);
+        }
+      )
+        .then((id) => {
+          if (cancelled) {
+            void BackgroundGeolocation.removeWatcher({ id }).catch(() => {});
+          } else {
+            bgWatcherIdRef.current = id;
+          }
+        })
+        .catch(() => {});
+    }
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible" && !wakeLockRef.current) {
@@ -686,19 +778,22 @@ export default function DashboardPage() {
     window.addEventListener("popstate", onPopState);
 
     return () => {
+      cancelled = true;
+      void stopNativeBackgroundWatcher();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("popstate", onPopState);
     };
-  }, [runState, requestWakeLock]);
+  }, [runState, requestWakeLock, stopNativeBackgroundWatcher]);
 
   useEffect(() => {
     return () => {
       void releaseWakeLock();
       stopSilentAudioKeepAlive();
+      void stopNativeBackgroundWatcher();
       if (runToastTimerRef.current) clearTimeout(runToastTimerRef.current);
     };
-  }, [releaseWakeLock, stopSilentAudioKeepAlive]);
+  }, [releaseWakeLock, stopSilentAudioKeepAlive, stopNativeBackgroundWatcher]);
 
   // Live Timer
   useEffect(() => {
@@ -838,6 +933,7 @@ export default function DashboardPage() {
     gpsEngineRef.current.setRecording(false);
     void releaseWakeLock();
     stopSilentAudioKeepAlive();
+    void stopNativeBackgroundWatcher();
     setRunToast(null);
 
     const finalPoints = gpsEngineRef.current.getPoints();
