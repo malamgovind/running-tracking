@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: "Running Tracking",
   webDir: "out",
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
   },
 };
 
