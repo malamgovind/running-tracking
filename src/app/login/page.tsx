@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Capacitor } from "@capacitor/core";
 import { createClient } from "@/lib/supabase/client";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 
@@ -17,9 +18,76 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let active = true;
+    const checkNativeSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (active && session) {
+        router.replace("/");
+      }
+    };
+    void checkNativeSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active && session) {
+        router.replace("/");
+      }
+    });
+
+    const resetLoading = () => setLoading(false);
+    document.addEventListener("visibilitychange", resetLoading);
+
+    let resumeRemove: (() => void) | undefined;
+    void import("@capacitor/app")
+      .then(({ App }) => App.addListener("resume", resetLoading))
+      .then((handle) => {
+        resumeRemove = () => {
+          void handle.remove();
+        };
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+      document.removeEventListener("visibilitychange", resetLoading);
+      resumeRemove?.();
+    };
+  }, [router, supabase]);
+
   const handleGoogleLogin = async () => {
     setError(null);
     setLoading(true);
+    if (Capacitor.isNativePlatform()) {
+      const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: "com.malamgovind.runningtracking://auth/callback",
+          skipBrowserRedirect: true,
+        },
+      });
+      if (oauthError) {
+        setError(oauthError.message);
+        setLoading(false);
+        return;
+      }
+      if (data?.url) {
+        try {
+          const { Browser } = await import("@capacitor/browser");
+          await Browser.open({ url: data.url });
+        } catch {
+          window.location.href = data.url;
+        }
+      }
+      return;
+    }
+
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {

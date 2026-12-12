@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import CapacitorAuthListener from "@/components/CapacitorAuthListener";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -54,6 +55,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="w-full h-[100dvh] overflow-hidden bg-[#03050a] text-white flex justify-center items-center">
         <div className="phone-app-shell mx-auto overflow-hidden relative flex flex-col bg-[#070b14]">
+          <CapacitorAuthListener />
           {children}
         </div>
         <script

@@ -69,6 +69,40 @@ export default function ProfilePage() {
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(true);
   const [selectedRun, setSelectedRun] = useState<RunRecord | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const checkSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!active) return;
+      if (!session) {
+        router.replace("/login");
+      } else {
+        setAuthChecked(true);
+      }
+    };
+    void checkSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (!session) {
+        setAuthChecked(false);
+        router.replace("/login");
+      } else {
+        setAuthChecked(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [router, supabase]);
 
   useEffect(() => {
     async function loadData() {
@@ -257,6 +291,14 @@ export default function ProfilePage() {
     return Object.entries(groups);
   }, [runs]);
 
+  if (!authChecked) {
+    return (
+      <div className="w-full h-full flex-1 flex items-center justify-center bg-[#060B19] text-white">
+        <Loader2 className="w-7 h-7 animate-spin text-[#00E5FF]" />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`relative h-full w-full overflow-x-hidden bg-[#060B19] text-white px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-8 ${
@@ -441,7 +483,15 @@ export default function ProfilePage() {
                       [],
                       { hour: "2-digit", minute: "2-digit" }
                     );
-                    return (
+                    if (!authChecked) {
+    return (
+      <div className="w-full h-full flex-1 flex items-center justify-center bg-[#060B19] text-white">
+        <Loader2 className="w-7 h-7 animate-spin text-[#00E5FF]" />
+      </div>
+    );
+  }
+
+  return (
                       <button
                         key={run.id}
                         type="button"

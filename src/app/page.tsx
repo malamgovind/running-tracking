@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import {
   Play,
   Square,
@@ -12,6 +13,7 @@ import {
   Lock,
   Volume2,
   VolumeX,
+  Loader2,
 } from "lucide-react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { BackgroundGeolocationPlugin } from "@capacitor-community/background-geolocation";
@@ -92,7 +94,42 @@ type RunState = "idle" | "countdown" | "running" | "paused";
 type LocationStatus = "checking" | "active" | "denied" | "unavailable";
 
 export default function DashboardPage() {
+  const router = useRouter();
   const supabase = createClient();
+  const [authChecked, setAuthChecked] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const checkSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!active) return;
+      if (!session) {
+        router.replace("/login");
+      } else {
+        setAuthChecked(true);
+      }
+    };
+    void checkSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (!session) {
+        setAuthChecked(false);
+        router.replace("/login");
+      } else {
+        setAuthChecked(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [router, supabase]);
 
   const [locationStatus, setLocationStatus] =
     useState<LocationStatus>("checking");
@@ -1011,6 +1048,14 @@ export default function DashboardPage() {
       : diagnostics.signalStatus === "FAIR"
         ? "bg-amber-500/20 text-amber-300 border-amber-400/40"
         : "bg-rose-500/20 text-rose-300 border-rose-400/40";
+
+  if (!authChecked) {
+    return (
+      <div className="w-full h-full flex-1 flex items-center justify-center bg-[#070b14] text-white">
+        <Loader2 className="w-7 h-7 animate-spin text-[#00E5FF]" />
+      </div>
+    );
+  }
 
   return (
     <div className="relative w-full h-full flex-1 min-h-0 overflow-hidden flex flex-col text-white select-none">
